@@ -40,8 +40,17 @@ def is_enabled():
     return os.path.exists(plist_path())
 
 
-def enable(exe_path=None):
-    """写 plist 并加载。exe_path 默认指向 /Applications 里的 bundle。"""
+def enable(exe_path=None) -> bool:
+    """写 plist 并加载。exe_path 默认指向 /Applications 里的 bundle。
+
+    返回值的两个含义：
+    - Plist 文件的存在 = "自启已配置"
+    - 返回值 True/False = "launchctl load -w 是否成功"（即是否在本次会话启动）
+
+    注：launchctl load -w 写入 launchd 的 override 数据库。若此 label 曾被 unload -w
+    禁用，仅靠 plist 文件存在不足以自启，必须重新 load -w。失败的 load 意味着自启
+    可能实际不工作。
+    """
     exe = exe_path or DEFAULT_EXE
     d = {
         "Label": LABEL,
@@ -55,7 +64,9 @@ def enable(exe_path=None):
     p = plist_path()
     with open(p, "wb") as f:
         plistlib.dump(d, f)
-    _launchctl("load", "-w", p)
+    result = _launchctl("load", "-w", p)
+    # 返回 True 当且仅当 launchctl 成功（returncode == 0）
+    return result is not None and result.returncode == 0
 
 
 def disable():

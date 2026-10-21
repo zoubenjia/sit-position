@@ -1,6 +1,7 @@
 """开机自启 plist 的读写（全部在 tmp_path 里，不碰真实 LaunchAgents）"""
 
 import plistlib
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,9 +23,11 @@ def test_disabled_when_no_plist(fake_home):
 
 
 def test_enable_writes_plist(fake_home):
-    autostart.enable("/Applications/SitMonitor.app/Contents/MacOS/SitMonitor")
+    # 默认 fixture 的 _launchctl 返回 None，所以 enable() 返回 False
+    result = autostart.enable("/Applications/SitMonitor.app/Contents/MacOS/SitMonitor")
+    assert result is False  # launchctl 失败了
     p = fake_home / "com.zoubenjia.sitmonitor.plist"
-    assert p.exists()
+    assert p.exists()  # 但 plist 仍然被写入
     with open(p, "rb") as f:
         d = plistlib.load(f)
     assert d["Label"] == "com.zoubenjia.sitmonitor"
@@ -36,8 +39,10 @@ def test_enable_writes_plist(fake_home):
 
 
 def test_enable_then_is_enabled(fake_home):
-    autostart.enable("/x/SitMonitor")
-    assert autostart.is_enabled() is True
+    # 即使 launchctl 失败，plist 仍然被写入
+    result = autostart.enable("/x/SitMonitor")
+    assert result is False  # launchctl 失败了（fixture 的 _launchctl 返回 None）
+    assert autostart.is_enabled() is True  # 但 is_enabled() 看 plist 文件
 
 
 def test_disable_removes_plist(fake_home):
@@ -66,3 +71,35 @@ def test_legacy_label_recognised(monkeypatch):
 def test_legacy_absent(monkeypatch):
     monkeypatch.setattr(autostart, "_launchctl_list", lambda: "123\t0\tcom.apple.foo\n")
     assert autostart.legacy_loaded() is None
+
+
+def test_enable_returns_true_when_launchctl_succeeds(fake_home, monkeypatch):
+    """launchctl load -w 成功时，enable() 返回 True"""
+    success_result = Mock(returncode=0)
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: success_result)
+
+    result = autostart.enable("/x/SitMonitor")
+    assert result is True
+    # plist 也应该被写入
+    assert (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
+
+
+def test_enable_returns_false_when_launchctl_fails_with_nonzero(fake_home, monkeypatch):
+    """launchctl load -w 返回非零 returncode 时，enable() 返回 False"""
+    failed_result = Mock(returncode=1)
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: failed_result)
+
+    result = autostart.enable("/x/SitMonitor")
+    assert result is False
+    # plist 仍然应该被写入（启用配置，但 load 失败）
+    assert (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
+
+
+def test_enable_returns_false_when_launchctl_returns_none(fake_home, monkeypatch):
+    """launchctl 返回 None（异常）时，enable() 返回 False"""
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: None)
+
+    result = autostart.enable("/x/SitMonitor")
+    assert result is False
+    # plist 仍然应该被写入
+    assert (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
