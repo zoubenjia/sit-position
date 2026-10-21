@@ -85,12 +85,17 @@ if kill -0 "$RUN_PID" 2>/dev/null; then
     kill "$RUN_PID" 2>/dev/null || true
     echo "[verify] 实跑通过（存活 60s）。"
 else
-    wait "$RUN_PID" 2>/dev/null
-    RC=$?
+    # 注意：在 set -e 下，`wait "$RUN_PID"` 本身以非零退出码返回时会直接终止脚本，
+    # 后面的 `RC=$?` 永远读不到——下面的运行日志、SIGKILL/AMFI 提示、单实例锁提示
+    # 全部打不出来，闸门形同虚设。写成 `RC=0; wait ... || RC=$?` 让非零状态被
+    # `||` 吞掉，不触发 -e，RC 才能拿到真实退出码。
+    RC=0
+    wait "$RUN_PID" 2>/dev/null || RC=$?
     echo "[!] 进程在 60 秒内退出，退出码 $RC"
     echo "--- 运行日志 ---"; cat "$VERIFY_LOG"; echo "--- 日志结束 ---"
     case "$RC" in
-      137|-9)
+      137)
+        # $? 取值范围是 0-255，不会是负数，"-9" 分支永远走不到，故不留。
         echo "[!] SIGKILL —— 极可能是 AMFI 拒载。检查是否所有 .so/.dylib 都重签了"
         echo "    (2026-09-08 实测需重签 cv2/.dylibs/ 下约 97 个库，只签主 .so 无效)"
         exit 1 ;;
@@ -128,7 +133,8 @@ codesign --force --sign "$IDENTITY" --timestamp "$DMG"
 if [ "${SKIP_NOTARIZE:-1}" = "1" ]; then
     echo "[6/8] 公证..."
     echo "[skip] 跳过公证（Apple 开发者协议过期：403 A required agreement is missing）"
-    echo "       签名有效即满足 TCC 需求；Cask 安装需带 --no-quarantine。"
+    echo "       签名有效即满足 TCC 需求；Cask 安装后需一次性执行"
+    echo "       xattr -dr com.apple.quarantine /Applications/SitMonitor.app"
 else
     echo "[7/8] 提交公证（可能需要几分钟）..."
     xcrun notarytool submit "$DMG" \

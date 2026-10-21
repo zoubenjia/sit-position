@@ -73,6 +73,20 @@ def test_firefox_keystroke_disabled_by_default(monkeypatch):
     assert platform_mac.media_play_pause() is False
 
 
+def test_firefox_keystroke_disabled_logs_debug(monkeypatch, caplog):
+    """spec §4.2：关闭时直接放弃暂停并记一条 debug 日志（而不是静默返回）"""
+    monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Firefox")
+    monkeypatch.setattr(platform_mac, "_is_browser_playing_media", lambda: True)
+
+    from sit_monitor.settings import Settings
+    monkeypatch.setattr(platform_mac, "_load_settings", lambda: Settings())
+
+    with caplog.at_level("DEBUG", logger="sit_monitor.platform_mac"):
+        assert platform_mac.media_play_pause() is False
+    assert any("Firefox" in r.message or "放弃暂停" in r.message
+               for r in caplog.records), caplog.text
+
+
 def test_firefox_keystroke_when_opted_in(monkeypatch):
     """开关打开后恢复原行为：activate + key code 49"""
     monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Firefox")

@@ -113,6 +113,126 @@ def test_i18n_keys_exist_in_both_languages():
         assert key in en.STRINGS, f"en 缺 {key}"
 
 
+def test_disable_does_not_unload(fake_home, monkeypatch):
+    """FIX1 回归：disable() 绝不能调用 unload / bootout ——那会杀掉当前正在跑的
+    进程（如果它本身就是这个 launchd job）。只能用 launchctl disable 标记禁用。"""
+    calls = []
+    monkeypatch.setattr(autostart, "_launchctl",
+                        lambda *a: calls.append(a) or None)
+
+    autostart.enable("/x/SitMonitor")
+    calls.clear()
+    autostart.disable()
+
+    for call in calls:
+        assert call[0] != "unload", f"disable() 不该调用 unload: {call}"
+        assert call[0] != "bootout", f"disable() 不该调用 bootout: {call}"
+
+
+def test_disable_calls_launchctl_disable_with_domain_target(fake_home, monkeypatch):
+    """disable() 必须调用 `launchctl disable gui/$UID/<label>`，
+    真正阻止下次登录自启（而不仅仅是删掉 plist 文件）。"""
+    import os as _os
+    calls = []
+    monkeypatch.setattr(autostart, "_launchctl",
+                        lambda *a: calls.append(a) or None)
+
+    autostart.enable("/x/SitMonitor")
+    calls.clear()
+    autostart.disable()
+
+    expected = ("disable", f"gui/{_os.getuid()}/com.zoubenjia.sitmonitor")
+    assert expected in calls, f"未见 {expected}，实际调用: {calls}"
+
+
+def test_disable_removes_plist_file(fake_home, monkeypatch):
+    """disable() 仍然要删掉 plist 文件（配置视图应显示未启用）。"""
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: None)
+    autostart.enable("/x/SitMonitor")
+    autostart.disable()
+    assert not (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
+    assert autostart.is_enabled() is False
+
+
+def test_enable_calls_launchctl_enable_with_domain_target(fake_home, monkeypatch):
+    """enable() 必须调用 `launchctl enable gui/$UID/<label>` 清掉 disable() 可能
+    留下的禁用标记，否则哪怕 plist 重新写入、load -w 成功，下次登录 launchd 仍可能
+    因为 override 数据库里的禁用标记而跳过启动。"""
+    import os as _os
+    calls = []
+    monkeypatch.setattr(autostart, "_launchctl",
+                        lambda *a: calls.append(a) or None)
+
+    autostart.enable("/x/SitMonitor")
+
+    expected = ("enable", f"gui/{_os.getuid()}/com.zoubenjia.sitmonitor")
+    assert expected in calls, f"未见 {expected}，实际调用: {calls}"
+
+
+def test_enable_still_calls_load_w(fake_home, monkeypatch):
+    """enable() 除了清禁用标记，仍要 load -w 让本次会话也启动。"""
+    calls = []
+    monkeypatch.setattr(autostart, "_launchctl",
+                        lambda *a: calls.append(a) or None)
+
+    autostart.enable("/x/SitMonitor")
+
+    assert any(c[0] == "load" and c[1] == "-w" for c in calls), calls
+
+
+def test_disable_then_enable_round_trip_argv(fake_home, monkeypatch):
+    """完整往返的参数向量：disable 用 disable+gui 目标，enable 用
+    enable+gui 目标 加 load -w + plist 路径。"""
+    import os as _os
+    calls = []
+    monkeypatch.setattr(autostart, "_launchctl",
+                        lambda *a: calls.append(a) or None)
+
+    autostart.enable("/x/SitMonitor")
+    calls.clear()
+    autostart.disable()
+    assert calls == [("disable", f"gui/{_os.getuid()}/com.zoubenjia.sitmonitor")]
+
+    calls.clear()
+    autostart.enable("/x/SitMonitor")
+    assert calls[0] == ("enable", f"gui/{_os.getuid()}/com.zoubenjia.sitmonitor")
+    assert calls[1][0] == "load"
+    assert calls[1][1] == "-w"
+    assert calls[1][2] == str(fake_home / "com.zoubenjia.sitmonitor.plist")
+
+
+def test_default_exe_bundled_uses_sys_executable(monkeypatch):
+    """FIX4：打包运行时，plist 里的可执行文件路径应该是 sys.executable，
+    不是硬编码的 /Applications 路径——这样从别处安装的 bundle 也不会写错路径。"""
+    monkeypatch.setattr(autostart.paths, "is_bundled", lambda: True)
+    monkeypatch.setattr(autostart.sys, "executable",
+                        "/Users/x/custom/SitMonitor.app/Contents/MacOS/SitMonitor")
+    assert autostart._default_exe() == \
+        "/Users/x/custom/SitMonitor.app/Contents/MacOS/SitMonitor"
+
+
+def test_default_exe_dev_mode_uses_fallback_constant(monkeypatch):
+    """FIX4：源码跑（非打包）时退回常量，不要用 sys.executable
+    （那会是 python 解释器本身，不是我们要启动的东西）。"""
+    monkeypatch.setattr(autostart.paths, "is_bundled", lambda: False)
+    assert autostart._default_exe() == autostart._FALLBACK_EXE
+
+
+def test_enable_default_exe_path_when_bundled(fake_home, monkeypatch):
+    """enable() 不传 exe_path 时，打包模式下 plist 里写的是 sys.executable。"""
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: None)
+    monkeypatch.setattr(autostart.paths, "is_bundled", lambda: True)
+    monkeypatch.setattr(autostart.sys, "executable",
+                        "/opt/custom/SitMonitor.app/Contents/MacOS/SitMonitor")
+
+    autostart.enable()
+
+    with open(autostart.plist_path(), "rb") as f:
+        d = plistlib.load(f)
+    assert d["ProgramArguments"][0] == \
+        "/opt/custom/SitMonitor.app/Contents/MacOS/SitMonitor"
+
+
 def test_main_has_no_hardcoded_brew_label():
     """回归：plist label 的真相源只能是 autostart 模块"""
     import pathlib

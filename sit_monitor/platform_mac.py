@@ -1,9 +1,12 @@
 """macOS 平台相关：通知、TTS、媒体控制"""
 
+import logging
 import re
 import subprocess
 
 from sit_monitor.i18n import t
+
+log = logging.getLogger(__name__)
 
 
 def _load_settings():
@@ -159,7 +162,9 @@ def media_play_pause(browser=None):
     """暂停/恢复浏览器视频。返回 True 表示实际执行了操作。
 
     Chrome 系用 JS 直控（无视频元素时自动跳过）；
-    Firefox 等用 activate + 空格，仅在检测到浏览器有媒体播放时才执行。
+    Firefox 等没有脚本 API，只能靠合成 activate + 空格键，而合成按键需要
+    Accessibility 权限——这条路径默认关闭（见 media_pause_firefox_keystroke
+    设置），默认情况下对 Firefox 直接放弃暂停，只记一条 debug 日志（见 §4.2）。
     """
     target = browser or _detect_browser()
     if not target:
@@ -187,6 +192,9 @@ def media_play_pause(browser=None):
         # Firefox 等无脚本 API：只能 activate + 空格键。
         # 合成按键需要 Accessibility 权限，默认不做（见 settings 注释）。
         if not _load_settings().media_pause_firefox_keystroke:
+            log.debug(
+                "放弃暂停 %s：media_pause_firefox_keystroke 关闭，"
+                "合成按键路径未启用", target)
             return False
         if not _is_browser_playing_media():
             return False
