@@ -192,8 +192,14 @@ LimitLoadToSessionType = Aqua
 从本机 `dist/` 直接装不带 `com.apple.quarantine`。但 **Cask 从 GitHub 下载会带
 quarantine**，而包未公证，Gatekeeper 将拒绝启动。
 
-**决定：安装时用 `--no-quarantine`。** 自己签名、自己使用，绕过 quarantine 合理。
-该参数写进 cask `caveats` 与 README。
+**决定（2026-10-22 实测修正）：** 原计划写的 `--no-quarantine` 在 Homebrew 7 已被移除
+（7.0.10 实测报 `Error: invalid option: --no-quarantine`），隔离属性现在无条件施加
+（`cask/download.rb:254` → `Quarantine.cask!`，无跳过路径）。
+
+改为安装后执行一次 `xattr -dr com.apple.quarantine /Applications/SitMonitor.app`。
+**这比原方案更好**：`brew upgrade --cask` 会延续"未隔离"状态并校验签名身份未变
+（`cask/upgrade.rb` 的 `quarantine_release_decision` 配合 `old_unquarantined`），
+所以只需做一次，后续升级不再要求重做 —— 而这正依赖签名身份稳定，即本设计的产物。
 
 彻底干净的终局是去 Apple 开发者后台签掉过期协议、修好公证 —— 独立事项，
 不卡本次，单独记待办。
@@ -235,7 +241,7 @@ quarantine**，而包未公证，Gatekeeper 将拒绝启动。
 1. 停旧 LaunchAgent（`homebrew.mxcl.sit-monitor`）
 2. `brew uninstall sit-monitor`
 3. 删 `/Applications/SitMonitor.app`（stale adhoc 1.5.2，189M）
-4. 装 cask（带 `--no-quarantine`）
+4. 装 cask，然后一次 `xattr -dr com.apple.quarantine`
 5. 托盘里开启开机自启
 6. 授权一次 Camera
 

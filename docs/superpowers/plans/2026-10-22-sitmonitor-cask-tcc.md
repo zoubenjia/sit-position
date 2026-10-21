@@ -14,7 +14,7 @@
 
 - 签名身份固定为 `Developer ID Application: Benjia Zou (Z7GYVJPHBQ)`，私钥**不出本机**（不进 CI、不进 GitHub Secrets）。
 - 公证（notarize）**不做**：`xcrun notarytool` 返回 `403 A required agreement is missing or has expired`。签名有效即满足 TCC 需求。
-- Cask 安装必须带 `--no-quarantine`（包未公证，Gatekeeper 否则拒绝启动）。
+- 包未公证，Gatekeeper 会拦。Homebrew 7 起 `--no-quarantine` **已被移除**（实测 7.0.10 报 `invalid option`）， 隔离属性无条件施加。改为安装后执行一次 `xattr -dr com.apple.quarantine /Applications/SitMonitor.app`； 此后 `brew upgrade --cask` 会延续未隔离状态并校验签名身份未变，无需重做。
 - bundle identifier 固定 `com.zoubenjia.sitmonitor`；LaunchAgent label 固定 `com.zoubenjia.sitmonitor`。
 - 版本唯一真相源是 `pyproject.toml`。任何其他地方不得硬编码版本号。
 - 数据目录固定 `~/Library/Application Support/SitMonitor/`，**任何步骤不得清空或迁移它**（2026-09-08 曾丢过历史）。
@@ -971,7 +971,7 @@ Run: `cd ~/personal-projects/sit-position && cat build_signed.sh`
 ```bash
 if [ "${SKIP_NOTARIZE:-1}" = "1" ]; then
     echo "[skip] 跳过公证（Apple 开发者协议过期：403 A required agreement is missing）"
-    echo "       签名有效即满足 TCC 需求；Cask 安装需带 --no-quarantine。"
+    echo "       签名有效即满足 TCC 需求；装后需一次 xattr -dr com.apple.quarantine。"
 else
     # ... 原有的 notarytool / stapler 步骤 ...
 fi
@@ -1110,7 +1110,7 @@ git commit -m "build: 跳过失效的公证、加签名与实跑验证闸、输�
 
 **Interfaces:**
 - Consumes: Task 9 输出的 DMG + sha256，以及已上传的 GitHub Release asset
-- Produces: `brew install --cask --no-quarantine zoubenjia/tap/sit-monitor` 可用
+- Produces: `brew install --cask zoubenjia/tap/sit-monitor` 可用（装后需一次 xattr 去隔离）
 
 **背景:** 这是**另一个 git 仓库**（remote `github.com/zoubenjia/homebrew-tap`，分支 main）。
 Cask 的 `binary` stanza 负责 CLI 入口；`zap` 负责彻底清理。`uninstall launchctl:` 让
@@ -1172,12 +1172,15 @@ cask "sit-monitor" do
   ]
 
   caveats <<~EOS
-    安装必须带 --no-quarantine：
+    本包用 Developer ID 签名但**未公证**（Apple 开发者协议过期，notarytool 返回 403）。
+    Homebrew 会无条件给下载的包打上隔离属性，Gatekeeper 随后会拒绝启动。
+    （Homebrew 7 起已移除 --no-quarantine，传它会报 invalid option。）
 
-      brew install --cask --no-quarantine zoubenjia/tap/sit-monitor
+    安装后执行一次：
 
-    本包用 Developer ID 签名但**未公证**（Apple 开发者协议过期，notarytool 返回
-    403）。不加该参数，Gatekeeper 会拒绝启动从网络下载的未公证包。
+      xattr -dr com.apple.quarantine /Applications/SitMonitor.app
+
+    只需一次。此后 brew upgrade --cask 会延续未隔离状态并校验签名身份未变。
 
     首次运行需授权摄像头：系统设置 > 隐私与安全性 > 摄像头。
     开机自启在托盘菜单里开启（进阶模式 > 开机自启）。
@@ -1311,7 +1314,8 @@ rm -rf /Applications/SitMonitor.app
 
 ```bash
 brew untap zoubenjia/tap && brew tap zoubenjia/tap
-brew install --cask --no-quarantine zoubenjia/tap/sit-monitor
+brew install --cask zoubenjia/tap/sit-monitor
+xattr -dr com.apple.quarantine /Applications/SitMonitor.app
 ```
 
 （先 untap/tap 是为了让 brew 忘掉已删除的 formula，避免 "sit-monitor 既是 formula
@@ -1391,7 +1395,7 @@ git checkout main && git merge --no-ff design/sitmonitor-cask-tcc
 ## 范围外（不在本计划内）
 
 - 修复 Apple 开发者协议 / 恢复公证能力（见 spec 6.1）。不修则 Cask 安装永远需要
-  `--no-quarantine`。要分发给他人时才变成阻塞项。
+  一次 `xattr -dr com.apple.quarantine`。要分发给他人时才变成阻塞项。
 - Windows 侧打包（`SitMonitor_win.spec`、CI windows job）。
 - 仓库里 70+ 个 `CLAUDE.md.backup.*` 的清理。
 - TCC 里 11 条 python3.12 残留记录的清除（`tccutil` 不支持按路径删单条，
