@@ -3,8 +3,6 @@
 import sys
 import types
 
-import pytest
-
 from sit_monitor import platform_mac
 
 
@@ -57,3 +55,51 @@ def test_detect_browser_ignores_none_owner(monkeypatch):
     ]
     monkeypatch.setitem(sys.modules, "Quartz", mod)
     assert platform_mac._detect_browser() == "Safari"
+
+
+def test_firefox_keystroke_disabled_by_default(monkeypatch):
+    """默认配置下，Firefox 分支不得发按键（会要 Accessibility 权限）"""
+    monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Firefox")
+    monkeypatch.setattr(platform_mac, "_is_browser_playing_media", lambda: True)
+
+    # 打桩成全新 Settings()，不读真实用户的 settings.json —— 测试必须 hermetic
+    from sit_monitor.settings import Settings
+    monkeypatch.setattr(platform_mac, "_load_settings", lambda: Settings())
+
+    def boom(*a, **kw):
+        raise AssertionError("默认配置下不应调用 osascript 发按键")
+
+    monkeypatch.setattr(platform_mac.subprocess, "Popen", boom)
+    assert platform_mac.media_play_pause() is False
+
+
+def test_firefox_keystroke_when_opted_in(monkeypatch):
+    """开关打开后恢复原行为：activate + key code 49"""
+    monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Firefox")
+    monkeypatch.setattr(platform_mac, "_is_browser_playing_media", lambda: True)
+
+    from sit_monitor.settings import Settings
+    s = Settings()
+    s.media_pause_firefox_keystroke = True
+    monkeypatch.setattr(platform_mac, "_load_settings", lambda: s)
+
+    calls = []
+    monkeypatch.setattr(platform_mac.subprocess, "Popen",
+                        lambda *a, **kw: calls.append(a) or None)
+    assert platform_mac.media_play_pause() is True
+    assert "key code 49" in calls[0][0][2]
+
+
+def test_chrome_branch_unchanged(monkeypatch):
+    """Chrome 走 do JavaScript，不受本开关影响"""
+    monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Google Chrome")
+    calls = []
+    monkeypatch.setattr(platform_mac.subprocess, "Popen",
+                        lambda *a, **kw: calls.append(a) or None)
+    assert platform_mac.media_play_pause() is True
+    assert "System Events" not in calls[0][0][2]
+
+
+def test_settings_default_is_false():
+    from sit_monitor.settings import Settings
+    assert Settings().media_pause_firefox_keystroke is False

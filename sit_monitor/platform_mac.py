@@ -5,6 +5,12 @@ import subprocess
 
 from sit_monitor.i18n import t
 
+
+def _load_settings():
+    """延迟导入+读取设置（避免模块级循环依赖，也便于测试替换）"""
+    from sit_monitor.settings import Settings
+    return Settings.load()
+
 # --------------- 通话检测 ---------------
 
 _CALL_APPS = [
@@ -177,7 +183,10 @@ def media_play_pause(browser=None):
             f'end tell'
         )
     else:
-        # Firefox 等：先检测是否有媒体在播放，没有就不要去抢焦点
+        # Firefox 等无脚本 API：只能 activate + 空格键。
+        # 合成按键需要 Accessibility 权限，默认不做（见 settings 注释）。
+        if not _load_settings().media_pause_firefox_keystroke:
+            return False
         if not _is_browser_playing_media():
             return False
         script = (

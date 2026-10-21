@@ -24,6 +24,9 @@ class Settings:
     sound: bool = False
     call_mute: bool = True
     auto_pause: bool = False
+    # 媒体暂停：Firefox 等无脚本 API 的浏览器靠合成按键，需 Accessibility 权限。
+    # 默认关——开启后首次使用会弹授权框。Chrome/Safari 走 JS 直控，不受此开关影响。
+    media_pause_firefox_keystroke: bool = False
     camera: int = 0
     browser: str = ""
     # Fatigue detection
