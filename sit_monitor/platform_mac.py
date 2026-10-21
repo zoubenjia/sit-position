@@ -80,15 +80,33 @@ _VIDEO_JS = "document.querySelectorAll('video').forEach(v => v.paused ? v.play()
 
 
 def _detect_browser():
-    """检测当前运行的浏览器"""
-    result = subprocess.run(
-        ["osascript", "-e", 'tell application "System Events" to get name of every process whose background only is false'],
-        capture_output=True, text=True,
-    )
-    running = result.stdout.strip()
-    running_lower = running.lower()
+    """检测当前有可见窗口的浏览器。
+
+    用 Quartz CGWindowList 读窗口所有者名，不走 System Events ——
+    后者会触发 kTCCServiceAppleEvents 授权弹窗，且该授权按 python 解释器
+    的完整路径记录，Homebrew 每次升级 python 都会失效（已重复 8 次）。
+    kCGWindowOwnerName 是公开信息，不需要任何 TCC 权限。
+    """
+    try:
+        from Quartz import (
+            CGWindowListCopyWindowInfo,
+            kCGNullWindowID,
+            kCGWindowListExcludeDesktopElements,
+            kCGWindowListOptionOnScreenOnly,
+        )
+        windows = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID,
+        ) or []
+    except Exception:
+        # Quartz 不可用（非 mac / 依赖缺失）→ 放弃检测，媒体暂停是非关键功能
+        return None
+
+    owners = {w.get("kCGWindowOwnerName") for w in windows}
+    owners.discard(None)
+    owners_lower = {o.lower() for o in owners}
     for b in _BROWSERS:
-        if b.lower() in running_lower:
+        if b.lower() in owners_lower:
             return b
     return None
 
