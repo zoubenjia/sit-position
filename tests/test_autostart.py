@@ -1,0 +1,68 @@
+"""开机自启 plist 的读写（全部在 tmp_path 里，不碰真实 LaunchAgents）"""
+
+import plistlib
+
+import pytest
+
+from sit_monitor import autostart
+
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    agents = tmp_path / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    monkeypatch.setattr(autostart, "_launch_agents_dir", lambda: str(agents))
+    # 零真实副作用：不得真的动用户的 launchd
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: None)
+    return agents
+
+
+def test_disabled_when_no_plist(fake_home):
+    assert autostart.is_enabled() is False
+
+
+def test_enable_writes_plist(fake_home):
+    autostart.enable("/Applications/SitMonitor.app/Contents/MacOS/SitMonitor")
+    p = fake_home / "com.zoubenjia.sitmonitor.plist"
+    assert p.exists()
+    with open(p, "rb") as f:
+        d = plistlib.load(f)
+    assert d["Label"] == "com.zoubenjia.sitmonitor"
+    assert d["ProgramArguments"] == [
+        "/Applications/SitMonitor.app/Contents/MacOS/SitMonitor", "--tray"]
+    # 菜单栏图标可见的必要条件（沿用旧 formula 的结论）
+    assert d["LimitLoadToSessionType"] == "Aqua"
+    assert d["RunAtLoad"] is True
+
+
+def test_enable_then_is_enabled(fake_home):
+    autostart.enable("/x/SitMonitor")
+    assert autostart.is_enabled() is True
+
+
+def test_disable_removes_plist(fake_home):
+    autostart.enable("/x/SitMonitor")
+    autostart.disable()
+    assert autostart.is_enabled() is False
+    assert not (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
+
+
+def test_disable_is_idempotent(fake_home):
+    autostart.disable()   # 不存在时也不该抛
+    autostart.disable()
+
+
+def test_label_is_bundle_id():
+    """plist label 必须跟 bundle identifier 一致，TCC 与 launchd 才对得上"""
+    assert autostart.LABEL == "com.zoubenjia.sitmonitor"
+
+
+def test_legacy_label_recognised(monkeypatch):
+    monkeypatch.setattr(autostart, "_launchctl_list",
+                        lambda: "123\t0\thomebrew.mxcl.sit-monitor\n")
+    assert autostart.legacy_loaded() == "homebrew.mxcl.sit-monitor"
+
+
+def test_legacy_absent(monkeypatch):
+    monkeypatch.setattr(autostart, "_launchctl_list", lambda: "123\t0\tcom.apple.foo\n")
+    assert autostart.legacy_loaded() is None
