@@ -1016,16 +1016,22 @@ echo "[verify] 实跑通过。"
 在脚本最后加：
 
 ```bash
-SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
+# 发布用的文件名必须是 SitMonitor-macOS.dmg —— 从 v1.5.2 起每个 Release 的资产都叫
+# 这个名字，Cask 的 url 和 updater.py 的下载链接都依赖它。而 build_dmg.sh 产出的是
+# dist/SitMonitor.dmg，两者不一致，必须在此改名，否则 Cask 的 url 404。
+RELEASE_DMG="dist/SitMonitor-macOS.dmg"
+mv -f "$DMG" "$RELEASE_DMG"
+
+SHA=$(shasum -a 256 "$RELEASE_DMG" | awk '{print $1}')
 VER=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
 echo
 echo "=== 构建完成 ==="
-echo "DMG:     $DMG"
+echo "DMG:     $RELEASE_DMG"
 echo "版本:    $VER"
 echo "sha256:  $SHA"
 echo
 echo "下一步（手工，确认无误后执行）："
-echo "  gh release upload v$VER $DMG --clobber"
+echo "  gh release upload v$VER $RELEASE_DMG --clobber"
 echo "  然后把 sha256 填进 tap 的 Casks/sit-monitor.rb"
 ```
 
@@ -1044,7 +1050,16 @@ Expected: 走完构建→签名→校验→实跑 60s→出 DMG，最后打印 s
 若实跑步骤失败且退出码是 -9：说明仍有二进制没签到。检查签名循环的 `find` 范围是否
 覆盖了 `Contents/Resources` 下的 `.dylib`（那里有近百个）。
 
-- [ ] **Step 6: 确认产物是 Developer ID 而非 adhoc**
+- [ ] **Step 6: 确认产物文件名与签名身份**
+
+```bash
+ls -l /Users/zoubenjia/personal-projects/sit-position/dist/SitMonitor-macOS.dmg
+```
+
+Expected: 文件存在。名字必须是 `SitMonitor-macOS.dmg`（不是 `SitMonitor.dmg`）——
+Cask 的 `url` 与历史 Release 资产名都是这个，不一致会让 Cask 下载 404。
+
+- [ ] **Step 6b: 确认产物是 Developer ID 而非 adhoc**
 
 ```bash
 codesign -dv /Users/zoubenjia/personal-projects/sit-position/dist/SitMonitor.app 2>&1 | grep -E "Authority|TeamIdentifier|Signature"
