@@ -211,8 +211,8 @@ class TrayApp(rumps.App):
                                self._mi_fatigue, self._mi_progressive_toggle])
 
         self._mi_autostart = rumps.MenuItem(
-            t("tray.menu.autostart"), callback=self._toggle_autostart)
-        self._mi_autostart.state = autostart.is_enabled()
+            f"{'☑' if autostart.is_enabled() else '☐'} {t('tray.menu.autostart')}",
+            callback=self._toggle_autostart)
 
         # Social submenu
         self._mi_achievements = rumps.MenuItem(
@@ -830,7 +830,7 @@ class TrayApp(rumps.App):
         else:
             loaded = autostart.enable()
             msg = t("tray.autostart.enabled") if loaded else t("tray.autostart.enabled_not_loaded")
-        sender.state = autostart.is_enabled()
+        sender.title = f"{'☑' if autostart.is_enabled() else '☐'} {t('tray.menu.autostart')}"
         rumps.notification("Sit Monitor", msg, "")
 
     def _toggle_progressive(self, sender):
