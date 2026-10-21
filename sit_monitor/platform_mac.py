@@ -11,6 +11,7 @@ def _load_settings():
     from sit_monitor.settings import Settings
     return Settings.load()
 
+
 # --------------- 通话检测 ---------------
 
 _CALL_APPS = [

@@ -103,3 +103,21 @@ def test_chrome_branch_unchanged(monkeypatch):
 def test_settings_default_is_false():
     from sit_monitor.settings import Settings
     assert Settings().media_pause_firefox_keystroke is False
+
+
+def test_no_system_events_outside_optin_branch():
+    """回归闸：System Events 只允许出现在 Firefox 按键暂停这一处（默认关）。
+
+    这是个源码级断言。放宽它之前请先想清楚：每一处 System Events 调用都会让
+    macOS 弹 AppleEvents 授权框，而该授权按 Python 解释器的完整路径记录，
+    Homebrew 每次升级 python 都会失效（历史上已重复 8 次）。
+    """
+    import pathlib
+    src = pathlib.Path(platform_mac.__file__).read_text(encoding="utf-8")
+    # 只数真实的 AppleScript 调用形态，不数散文——docstring 里解释"为什么不走
+    # System Events"是有价值的文档，不该为了迁就 grep 而把话说拧。
+    hits = [ln.strip() for ln in src.splitlines()
+            if 'tell application "System Events"' in ln]
+    # 唯一允许的一处：key code 49（受 media_pause_firefox_keystroke 开关保护）
+    assert len(hits) == 1, f"新增了 System Events 调用: {hits}"
+    assert "key code 49" in hits[0]
