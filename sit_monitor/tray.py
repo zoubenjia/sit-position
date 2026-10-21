@@ -10,6 +10,7 @@ from datetime import date, timedelta
 
 import rumps
 
+from sit_monitor import autostart
 from sit_monitor.core import PostureMonitor
 from sit_monitor.exercise import EXERCISE_REGISTRY, ExerciseMonitor
 from sit_monitor.i18n import get_language, set_language, t
@@ -92,6 +93,7 @@ class TrayApp(rumps.App):
         self._mi_sound = None
         self._mi_auto_pause = None
         self._mi_fatigue = None
+        self._mi_autostart = None
         self._build_menu()
         self._start_auto_update_check()
 
@@ -208,6 +210,10 @@ class TrayApp(rumps.App):
         settings_items.extend([self._mi_sound, self._mi_call_mute, self._mi_auto_pause, None,
                                self._mi_fatigue, self._mi_progressive_toggle])
 
+        self._mi_autostart = rumps.MenuItem(
+            t("tray.menu.autostart"), callback=self._toggle_autostart)
+        self._mi_autostart.state = autostart.is_enabled()
+
         # Social submenu
         self._mi_achievements = rumps.MenuItem(
             t("tray.menu.achievements", unlocked=0, total=10),
@@ -277,6 +283,7 @@ class TrayApp(rumps.App):
             self._mi_cloud,
             None,
             rumps.MenuItem(t("tray.menu.check_updates"), callback=self._check_update),
+            self._mi_autostart,
             rumps.MenuItem(t("tray.menu.simple_mode"), callback=self._toggle_mode),
             rumps.MenuItem(t("tray.menu.language_switch"), callback=self._switch_language),
             rumps.MenuItem(t("tray.menu.about", version=VERSION), callback=self._show_about),
@@ -814,6 +821,17 @@ class TrayApp(rumps.App):
             rumps.notification("Sit Monitor", t("tray.notify.fatigue_on"), t("tray.notify.fatigue_on_msg"))
         else:
             rumps.notification("Sit Monitor", t("tray.notify.fatigue_off"), "")
+
+    def _toggle_autostart(self, sender):
+        """开/关开机自启（写 ~/Library/LaunchAgents/com.zoubenjia.sitmonitor.plist）"""
+        if autostart.is_enabled():
+            autostart.disable()
+            msg = t("tray.autostart.disabled")
+        else:
+            loaded = autostart.enable()
+            msg = t("tray.autostart.enabled") if loaded else t("tray.autostart.enabled_not_loaded")
+        sender.state = autostart.is_enabled()
+        rumps.notification("Sit Monitor", msg, "")
 
     def _toggle_progressive(self, sender):
         self.settings.progressive_enabled = not self.settings.progressive_enabled

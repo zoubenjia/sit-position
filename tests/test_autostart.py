@@ -103,3 +103,11 @@ def test_enable_returns_false_when_launchctl_returns_none(fake_home, monkeypatch
     assert result is False
     # plist 仍然应该被写入
     assert (fake_home / "com.zoubenjia.sitmonitor.plist").exists()
+
+
+def test_i18n_keys_exist_in_both_languages():
+    from sit_monitor.i18n import en, zh
+    for key in ("tray.menu.autostart", "tray.autostart.enabled",
+                "tray.autostart.enabled_not_loaded", "tray.autostart.disabled"):
+        assert key in zh.STRINGS, f"zh 缺 {key}"
+        assert key in en.STRINGS, f"en 缺 {key}"
