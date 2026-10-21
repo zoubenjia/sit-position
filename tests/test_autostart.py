@@ -111,3 +111,12 @@ def test_i18n_keys_exist_in_both_languages():
                 "tray.autostart.enabled_not_loaded", "tray.autostart.disabled"):
         assert key in zh.STRINGS, f"zh 缺 {key}"
         assert key in en.STRINGS, f"en 缺 {key}"
+
+
+def test_main_has_no_hardcoded_brew_label():
+    """回归：plist label 的真相源只能是 autostart 模块"""
+    import pathlib
+    from sit_monitor import __main__ as m
+    src = pathlib.Path(m.__file__).read_text(encoding="utf-8")
+    assert "homebrew.mxcl.sit-monitor" not in src, \
+        "__main__.py 不应硬编码 brew label，用 autostart.legacy_loaded()"

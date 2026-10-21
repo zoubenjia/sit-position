@@ -175,38 +175,36 @@ def _run_preview(args):
     cv2.destroyAllWindows()
 
 
-def _warn_if_brew_service_installed():
-    """源码实例抢锁会挡住 brew 自启版，这里主动拦一道。
+def _warn_if_other_service_running():
+    """源码实例抢锁会挡住自启版，这里主动拦一道。
 
     历史教训：登录时被终端会话恢复拉起的源码实例先占了单实例锁，
-    brew 的 LaunchAgent(KeepAlive) 每次启动都被挡下（日志刷"已在运行"），
+    自启的 LaunchAgent(KeepAlive) 每次启动都被挡下（日志刷"已在运行"），
     而那个源码实例还僵死过 9 天——用户以为程序在跑，其实早就没监控了。
     设 SITMONITOR_ALLOW_DUP=1 可跳过（明确知道自己在做什么时）。
     """
+    from sit_monitor import autostart
     from sit_monitor.paths import is_bundled
     if is_bundled() or os.environ.get("SITMONITOR_ALLOW_DUP"):
         return
-    # 只有从项目源码跑才检查（brew 版的可执行文件不在项目目录下）
+    # 只有从项目源码跑才检查（装好的可执行文件不在项目目录下）
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if not os.path.exists(os.path.join(here, "pyproject.toml")):
         return
-    # 只看"brew 服务是否真的已加载"，不看 plist 文件在不在：
-    # 2026-09 已从 brew 分发迁回源码 LaunchAgent（brew 会改写 wheel 二进制，
-    # 被 macOS AMFI 拒载导致闪退）。brew 包可能仍装着但并未启用，
-    # 那种情况下源码实例才是主力，不该被拦。
-    try:
-        import subprocess
-        loaded = subprocess.run(["launchctl", "list"], capture_output=True,
-                                text=True, timeout=5).stdout
-    except Exception:
-        return
-    if "homebrew.mxcl.sit-monitor" not in loaded:
-        return
-    print("检测到 brew 版服务正在运行（homebrew.mxcl.sit-monitor）。")
-    print("从源码再起一个实例会抢占单实例锁、两边互相挡。")
-    print("请先停掉它：sit-monitor-service stop")
-    print("（或设 SITMONITOR_ALLOW_DUP=1 跳过此检查）")
-    sys.exit(1)
+
+    legacy = autostart.legacy_loaded()
+    if legacy:
+        print(f"检测到旧的 Homebrew 版服务正在运行（{legacy}）。")
+        print("从源码再起一个实例会抢占单实例锁、两边互相挡。")
+        print(f"请先停掉它：launchctl unload ~/Library/LaunchAgents/{legacy}.plist")
+        print("（或设 SITMONITOR_ALLOW_DUP=1 跳过此检查）")
+        sys.exit(1)
+
+    if autostart.LABEL in autostart._launchctl_list():
+        print(f"检测到已安装的版本正在运行（{autostart.LABEL}）。")
+        print("从源码再起一个实例会抢占单实例锁、两边互相挡。")
+        print("请先在托盘菜单里关掉「开机自启」，或设 SITMONITOR_ALLOW_DUP=1 跳过。")
+        sys.exit(1)
 
 
 def _acquire_lock():
@@ -217,7 +215,7 @@ def _acquire_lock():
     import fcntl
     import tempfile
 
-    _warn_if_brew_service_installed()
+    _warn_if_other_service_running()
 
     lock_path = os.path.join(tempfile.gettempdir(), "sit_monitor.lock")
     lock_file = open(lock_path, "w")
