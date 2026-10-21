@@ -348,7 +348,10 @@ def test_no_system_events_outside_optin_branch():
     """
     import pathlib
     src = pathlib.Path(platform_mac.__file__).read_text(encoding="utf-8")
-    hits = [ln.strip() for ln in src.splitlines() if "System Events" in ln]
+    # 只数真实的 AppleScript 调用形态，不数散文——docstring 里解释"为什么不走
+    # System Events"是有价值的文档，不该为了迁就 grep 而把话说拧。
+    hits = [ln.strip() for ln in src.splitlines()
+            if 'tell application "System Events"' in ln]
     # 唯一允许的一处：key code 49（受 media_pause_firefox_keystroke 开关保护）
     assert len(hits) == 1, f"新增了 System Events 调用: {hits}"
     assert "key code 49" in hits[0]
