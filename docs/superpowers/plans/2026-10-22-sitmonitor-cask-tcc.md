@@ -998,17 +998,41 @@ echo "[verify] Gatekeeper 评估（预期报 notarization 缺失，签名本身�
 spctl -a -vv "$APP" 2>&1 | sed 's/^/        /' || true
 
 echo "[verify] 实跑 60 秒，确认 AMFI 没杀进程、姿势检测线程活着..."
-"$APP/Contents/MacOS/SitMonitor" --tray &
+# 用隔离的 TMPDIR：单实例锁走 tempfile.gettempdir()，而 macOS 上那是 $TMPDIR
+# (/var/folders/.../T/) 而非 /tmp。若沿用默认 TMPDIR，已在运行的那个实例(迁移前是
+# brew 版)会持锁，新进程立刻 print("sit_monitor 已在运行") 并 **sys.exit(0)**，
+# 闸门会误判为"进程死亡 → 疑似 AMFI"，白查一轮签名。
+VERIFY_TMP=$(mktemp -d)
+VERIFY_LOG="$VERIFY_TMP/run.log"
+TMPDIR="$VERIFY_TMP" "$APP/Contents/MacOS/SitMonitor" --tray >"$VERIFY_LOG" 2>&1 &
 RUN_PID=$!
 sleep 60
-if ! kill -0 "$RUN_PID" 2>/dev/null; then
+if kill -0 "$RUN_PID" 2>/dev/null; then
+    kill "$RUN_PID" 2>/dev/null || true
+    echo "[verify] 实跑通过（存活 60s）。"
+else
     wait "$RUN_PID" 2>/dev/null
-    echo "[!] 进程在 60 秒内死亡（退出码 $?）。"
-    echo "    若是 -9/SIGKILL，极可能是 AMFI 拒载——检查是否所有 .so/.dylib 都重签了。"
-    exit 1
+    RC=$?
+    echo "[!] 进程在 60 秒内退出，退出码 $RC"
+    echo "--- 运行日志 ---"; cat "$VERIFY_LOG"; echo "--- 日志结束 ---"
+    case "$RC" in
+      137|-9)
+        echo "[!] SIGKILL —— 极可能是 AMFI 拒载。检查是否所有 .so/.dylib 都重签了"
+        echo "    (2026-09-08 实测需重签 cv2/.dylibs/ 下约 97 个库，只签主 .so 无效)"
+        exit 1 ;;
+      0)
+        if grep -q "已在运行" "$VERIFY_LOG"; then
+            echo "[!] 闸门不确定：撞上了单实例锁（TMPDIR 隔离没生效？）"
+            echo "    请先停掉正在运行的实例再重跑，不要据此判断签名有问题"
+        else
+            echo "[!] 干净退出但不该退出——读上面日志"
+        fi
+        exit 1 ;;
+      *)
+        echo "[!] 非预期退出码，读上面日志判断"
+        exit 1 ;;
+    esac
 fi
-kill "$RUN_PID" 2>/dev/null || true
-echo "[verify] 实跑通过。"
 ```
 
 - [ ] **Step 4: 末尾输出 sha256 与上传提示**
