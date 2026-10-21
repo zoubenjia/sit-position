@@ -66,20 +66,14 @@ jobs:
           curl -sLO https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
           curl -sLO https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
 
-      - name: Build macOS app
+      # Only verify the build compiles; no release artifact produced.
+      # macOS release builds now signed with Developer ID on maintainer's machine (private key never leaves local).
+      # CI builds are adhoc-signed, making TCC permission grants unstable across rebuilds—unsuitable for release.
+      - name: Build macOS app (smoke test only, no release artifact)
         run: python -m PyInstaller SitMonitor.spec --noconfirm
 
-      - name: Create DMG
-        run: |
-          hdiutil create -volname "SitMonitor" \
-            -srcfolder dist/SitMonitor.app \
-            -ov -format UDZO \
-            dist/SitMonitor-macOS.dmg
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SitMonitor-macOS
-          path: dist/SitMonitor-macOS.dmg
+      - name: Verify bundle exists
+        run: test -d dist/SitMonitor.app && echo "bundle OK"
 
   build-windows:
     needs: check-version
@@ -147,8 +141,8 @@ jobs:
           git push origin "$TAG"
 
           # 创建 GitHub Release
+          # Note: macOS DMG is now signed with Developer ID and uploaded manually by the maintainer.
           gh release create "$TAG" \
-            artifacts/SitMonitor-macOS/SitMonitor-macOS.dmg \
             artifacts/SitMonitor-Windows/SitMonitor-Windows.zip \
             --title "SitMonitor $TAG" \
             --generate-notes
