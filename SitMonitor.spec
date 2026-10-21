@@ -7,6 +7,20 @@ import sys
 block_cipher = None
 ROOT = os.path.abspath(".")
 
+
+def _read_version():
+    """版本唯一真相源是 pyproject.toml。
+
+    历史教训（version.py:4）：spec 和 pyproject 各写一份版本号，v1.5.3 发版时
+    漏改 spec → 运行中报 1.5.2、磁盘是 1.5.3 → 自更新逻辑反复提示有新版。
+    """
+    import tomllib
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        return tomllib.load(f)["project"]["version"]
+
+
+_APP_VERSION = _read_version()
+
 # ML 模型文件
 datas = [
     (os.path.join(ROOT, "pose_landmarker_lite.task"), "models"),
@@ -113,8 +127,8 @@ app = BUNDLE(
         "LSUIElement": True,                      # 不在 Dock 显示
         "CFBundleName": "SitMonitor",
         "CFBundleDisplayName": "Sit Monitor",
-        "CFBundleVersion": "1.5.2",
-        "CFBundleShortVersionString": "1.5.2",
+        "CFBundleVersion": _APP_VERSION,
+        "CFBundleShortVersionString": _APP_VERSION,
         "NSCameraUsageDescription": "Sit Monitor 需要摄像头来检测您的坐姿。",
         "NSMicrophoneUsageDescription": "Sit Monitor 需要检测通话状态以静音语音播报。",
         "NSHighResolutionCapable": True,
