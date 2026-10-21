@@ -71,46 +71,103 @@ fi
 echo "[verify] Gatekeeper 评估（预期报 notarization 缺失，签名本身须有效）..."
 spctl -a -vv "$APP" 2>&1 | sed 's/^/        /' || true
 
-echo "[verify] 实跑 60 秒，确认 AMFI 没杀进程、姿势检测线程活着..."
+echo "[verify] 实跑，确认姿态流水线真的初始化了——不是只看进程存活..."
+# 原来这里只跑 60 秒看进程还在不在。那个判据是假的：托盘线程和姿态检测线程是
+# 分开跑的，mediapipe.tasks.c 缺失时只有姿态线程在 _build_landmarkers 里炸、
+# 死掉，托盘线程完全不受影响，进程稳稳活 60 秒，闸门照样放行——这正是导致本次
+# 事故的那个洞。改成三件事：(1) 用 --no-tray 跑，让 traceback 打到 stderr 而不是
+# 死在线程里悄无声息；(2) 日志里一旦出现 traceback/ModuleNotFoundError 直接判
+# 失败；(3) 必须在 posture.jsonl 里等到至少一条 good/bad 事件——只有 start 不算
+# 数，一个完全不工作的坏 build 一样能写出 start（这正是本次事故的真实现象）。
+#
 # 用隔离的 TMPDIR：单实例锁走 tempfile.gettempdir()，而 macOS 上那是 $TMPDIR
-# (/var/folders/.../T/) 而非 /tmp。若沿用默认 TMPDIR，已在运行的那个实例(迁移前是
-# brew 版)会持锁，新进程立刻 print("sit_monitor 已在运行") 并 **sys.exit(0)**，
-# 闸门会误判为"进程死亡 → 疑似 AMFI"，白查一轮签名。
+# (/var/folders/.../T/) 而非 /tmp。若沿用默认 TMPDIR，已在运行的那个实例会持锁，
+# 新进程立刻 print("sit_monitor 已在运行") 并 **sys.exit(0)**——这要报成"闸门不
+# 确定"，不能报成"签名/打包有问题"。
+#
+# posture.jsonl 写在 ~/Library/Application Support/SitMonitor/logs/ 下，不受
+# TMPDIR 隔离（它是可写数据目录，不是锁文件），所以已存在的历史记录要先刨掉：
+# 记基线行数，只看基线之后新增的行里有没有 good/bad，不能假设文件是空的。
+POSTURE_LOG="$HOME/Library/Application Support/SitMonitor/logs/posture.jsonl"
+BASELINE_LINES=0
+if [ -f "$POSTURE_LOG" ]; then
+    BASELINE_LINES=$(wc -l < "$POSTURE_LOG" | tr -d ' ')
+fi
+
 VERIFY_TMP=$(mktemp -d)
 VERIFY_LOG="$VERIFY_TMP/run.log"
-TMPDIR="$VERIFY_TMP" "$APP/Contents/MacOS/SitMonitor" --tray >"$VERIFY_LOG" 2>&1 &
+TMPDIR="$VERIFY_TMP" "$APP/Contents/MacOS/SitMonitor" --no-tray >"$VERIFY_LOG" 2>&1 &
 RUN_PID=$!
-sleep 60
+
+# 相机是真实设备、镜头前未必有人，给 90 秒的宽裕窗口；一旦看到 good/bad 或
+# traceback 就提前退出，不用死等满 90 秒。
+SAW_CLASSIFY=0
+SAW_START=0
+for _ in $(seq 1 90); do
+    sleep 1
+    if grep -Eq 'Traceback \(most recent call last\)|ModuleNotFoundError' "$VERIFY_LOG" 2>/dev/null; then
+        break
+    fi
+    if [ -f "$POSTURE_LOG" ]; then
+        CUR_LINES=$(wc -l < "$POSTURE_LOG" | tr -d ' ')
+        if [ "$CUR_LINES" -gt "$BASELINE_LINES" ]; then
+            NEW_LINES=$(tail -n +"$((BASELINE_LINES + 1))" "$POSTURE_LOG")
+            if printf '%s\n' "$NEW_LINES" | grep -q '"event": *"start"'; then
+                SAW_START=1
+            fi
+            if printf '%s\n' "$NEW_LINES" | grep -Eq '"event": *"(good|bad)"'; then
+                SAW_CLASSIFY=1
+                break
+            fi
+        fi
+    fi
+    if ! kill -0 "$RUN_PID" 2>/dev/null; then
+        break
+    fi
+done
+
 if kill -0 "$RUN_PID" 2>/dev/null; then
     kill "$RUN_PID" 2>/dev/null || true
-    echo "[verify] 实跑通过（存活 60s）。"
+fi
+# 注意：在 set -e 下，`wait "$RUN_PID"` 本身以非零退出码返回时会直接终止脚本，
+# 后面的 `RC=$?` 永远读不到——下面的运行日志、SIGKILL/AMFI 提示、单实例锁提示
+# 全部打不出来，闸门形同虚设。写成 `RC=0; wait ... || RC=$?` 让非零状态被
+# `||` 吞掉，不触发 -e，RC 才能拿到真实退出码。
+RC=0
+wait "$RUN_PID" 2>/dev/null || RC=$?
+
+echo "--- 运行日志 ---"; cat "$VERIFY_LOG"; echo "--- 日志结束 ---"
+
+if grep -Eq 'Traceback \(most recent call last\)|ModuleNotFoundError' "$VERIFY_LOG" 2>/dev/null; then
+    echo "[!] 日志里出现 traceback —— bundle 不完整（缺模块/数据文件），判定失败"
+    exit 1
+fi
+
+if [ "$RC" = "137" ]; then
+    # $? 取值范围是 0-255，不会是负数，"-9" 分支永远走不到，故不留。
+    echo "[!] SIGKILL —— 极可能是 AMFI 拒载。检查是否所有 .so/.dylib 都重签了"
+    echo "    (2026-09-08 实测需重签 cv2/.dylibs/ 下约 97 个库，只签主 .so 无效)"
+    exit 1
+fi
+
+if [ "$RC" = "0" ] && grep -q "已在运行" "$VERIFY_LOG"; then
+    echo "[verify] 闸门不确定：撞上了单实例锁（已有实例在跑，TMPDIR 隔离管不到"
+    echo "    posture.jsonl/单实例锁本身，是另一个进程占着）。"
+    echo "    这不是签名/打包问题，请先停掉正在运行的实例再重跑。"
+    exit 1
+fi
+
+if [ "$SAW_CLASSIFY" = "1" ]; then
+    echo "[verify] 实跑通过：posture.jsonl 出现了 good/bad 分类事件，姿态流水线确认在工作。"
+elif [ "$SAW_START" = "1" ]; then
+    echo "[verify] 闸门不确定：只看到 start，90 秒内没有任何 good/bad 分类事件。"
+    echo "    可能是摄像头被遮挡、或镜头前没人——这不等于 bundle 坏，不要据此判定"
+    echo "    签名/打包失败；请对着摄像头人工确认后重跑此闸门。"
+    exit 1
 else
-    # 注意：在 set -e 下，`wait "$RUN_PID"` 本身以非零退出码返回时会直接终止脚本，
-    # 后面的 `RC=$?` 永远读不到——下面的运行日志、SIGKILL/AMFI 提示、单实例锁提示
-    # 全部打不出来，闸门形同虚设。写成 `RC=0; wait ... || RC=$?` 让非零状态被
-    # `||` 吞掉，不触发 -e，RC 才能拿到真实退出码。
-    RC=0
-    wait "$RUN_PID" 2>/dev/null || RC=$?
-    echo "[!] 进程在 60 秒内退出，退出码 $RC"
-    echo "--- 运行日志 ---"; cat "$VERIFY_LOG"; echo "--- 日志结束 ---"
-    case "$RC" in
-      137)
-        # $? 取值范围是 0-255，不会是负数，"-9" 分支永远走不到，故不留。
-        echo "[!] SIGKILL —— 极可能是 AMFI 拒载。检查是否所有 .so/.dylib 都重签了"
-        echo "    (2026-09-08 实测需重签 cv2/.dylibs/ 下约 97 个库，只签主 .so 无效)"
-        exit 1 ;;
-      0)
-        if grep -q "已在运行" "$VERIFY_LOG"; then
-            echo "[!] 闸门不确定：撞上了单实例锁（TMPDIR 隔离没生效？）"
-            echo "    请先停掉正在运行的实例再重跑，不要据此判断签名有问题"
-        else
-            echo "[!] 干净退出但不该退出——读上面日志"
-        fi
-        exit 1 ;;
-      *)
-        echo "[!] 非预期退出码，读上面日志判断"
-        exit 1 ;;
-    esac
+    echo "[!] 90 秒内既没有 traceback 也没有任何 posture 事件——进程像是没真正跑起来"
+    echo "    （连 start 都没写），判定失败"
+    exit 1
 fi
 
 # 4. 生成 DMG

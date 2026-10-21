@@ -4,6 +4,8 @@
 import os
 import sys
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 block_cipher = None
 ROOT = os.path.abspath(".")
 
@@ -34,6 +36,18 @@ cloud_cfg = os.path.join(ROOT, "cloud_config.json")
 if os.path.exists(cloud_cfg):
     datas.append((cloud_cfg, "."))
 
+# mediapipe 的核心推理库不是 import 出来的，是 importlib.resources.files()
+# 在运行时按包名现翻的文件——mediapipe/tasks/c/libmediapipe.dylib，55MB 的原生库。
+# PyInstaller 的静态分析看不到这种动态资源读取，只靠 hiddenimports 里一条
+# "mediapipe" 不会把它的 data files 收进 bundle；bundle 里整个 mediapipe/tasks/
+# 目录都是空的。结果不是崩溃——是姿态检测线程在 _build_landmarkers 里炸了之后
+# 静默死掉，摄像头永远不会打开，托盘图标（另一个线程）照样正常显示，看起来一切
+# 正常，实际什么都没做。collect_submodules 保证 mediapipe.tasks.c 这个动态子模块
+# 被当成普通模块收录，collect_data_files(..., include_py_files=True) 把
+# libmediapipe.dylib 等数据文件一起拷进 Resources/mediapipe/。
+mediapipe_datas = collect_data_files("mediapipe", include_py_files=True)
+mediapipe_hiddenimports = collect_submodules("mediapipe")
+
 # 排除不需要的模块
 excludes = [
     "sit_monitor.tray_win",
@@ -47,7 +61,7 @@ a = Analysis(
     [os.path.join(ROOT, "sit_monitor", "__main__.py")],
     pathex=[ROOT],
     binaries=[],
-    datas=datas,
+    datas=datas + mediapipe_datas,
     hiddenimports=[
         "rumps",
         "cv2",
@@ -75,7 +89,8 @@ a = Analysis(
         "sit_monitor.cloud.models",
         "sit_monitor.cloud.achievements",
         "sit_monitor.cloud.sync",
-    ],
+    ]
+    + mediapipe_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
