@@ -110,7 +110,7 @@ def test_detect_browser_ignores_none_owner(monkeypatch):
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_platform_mac.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_platform_mac.py -v`
 
 Expected: `test_detect_browser_never_shells_out` FAIL（现实现会调 subprocess.run，
 被 `boom` 断言拦下）。其余可能偶然通过——因为旧实现真去问了 System Events。
@@ -159,12 +159,12 @@ def _detect_browser():
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_platform_mac.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_platform_mac.py -v`
 Expected: 5 passed
 
 - [ ] **Step 5: 跑全量测试确认没踩坏别的**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/ -q`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/ -q`
 Expected: 原有测试全部仍通过（基线：实施前先跑一次记下数字）
 
 - [ ] **Step 6: 提交**
@@ -205,6 +205,10 @@ def test_firefox_keystroke_disabled_by_default(monkeypatch):
     """默认配置下，Firefox 分支不得发按键（会要 Accessibility 权限）"""
     monkeypatch.setattr(platform_mac, "_detect_browser", lambda: "Firefox")
     monkeypatch.setattr(platform_mac, "_is_browser_playing_media", lambda: True)
+
+    # 打桩成全新 Settings()，不读真实用户的 settings.json —— 测试必须 hermetic
+    from sit_monitor.settings import Settings
+    monkeypatch.setattr(platform_mac, "_load_settings", lambda: Settings())
 
     def boom(*a, **kw):
         raise AssertionError("默认配置下不应调用 osascript 发按键")
@@ -247,7 +251,7 @@ def test_settings_default_is_false():
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_platform_mac.py -v -k "firefox or chrome or settings_default"`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_platform_mac.py -v -k "firefox or chrome or settings_default"`
 Expected: FAIL —— `AttributeError: 'Settings' object has no attribute 'media_pause_firefox_keystroke'`
 以及 `test_firefox_keystroke_disabled_by_default` 被 `boom` 拦下。
 
@@ -305,7 +309,7 @@ Expected: 有一个 `load` classmethod/staticmethod。若实际名字不同（�
 
 - [ ] **Step 6: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_platform_mac.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_platform_mac.py -v`
 Expected: 9 passed
 
 - [ ] **Step 7: 提交**
@@ -352,14 +356,14 @@ def test_no_system_events_outside_optin_branch():
 
 - [ ] **Step 2: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_platform_mac.py::test_no_system_events_outside_optin_branch -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_platform_mac.py::test_no_system_events_outside_optin_branch -v`
 Expected: PASS（Task 1 已删掉 `_detect_browser` 那处，只剩 `key code 49`）
 
 - [ ] **Step 3: 全量测试 + 提交**
 
 ```bash
 cd ~/personal-projects/sit-position
-python -m pytest tests/ -q
+.venv/bin/python -m pytest tests/ -q
 git add tests/test_platform_mac.py
 git commit -m "test: 加 System Events 回归闸，防止 AppleEvents 弹窗复发"
 ```
@@ -378,7 +382,7 @@ git commit -m "test: 加 System Events 回归闸，防止 AppleEvents 弹窗复�
 
 ```bash
 cd ~/personal-projects/sit-position
-SITMONITOR_ALLOW_DUP=1 python -m sit_monitor --tray
+SITMONITOR_ALLOW_DUP=1 .venv/bin/python -m sit_monitor --tray
 ```
 
 （`SITMONITOR_ALLOW_DUP=1` 是为了绕过 `_warn_if_brew_service_installed()`——
@@ -478,7 +482,7 @@ def test_spec_uses_app_version_for_both_keys():
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_spec_version.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_spec_version.py -v`
 Expected: `test_spec_does_not_hardcode_version` FAIL —— `CFBundleVersion 仍是硬编码字面量 "1.5.2"`
 
 - [ ] **Step 3: 改 spec**
@@ -509,7 +513,7 @@ _APP_VERSION = _read_version()
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_spec_version.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_spec_version.py -v`
 Expected: 3 passed
 
 - [ ] **Step 5: 提交**
@@ -565,6 +569,8 @@ def fake_home(tmp_path, monkeypatch):
     agents = tmp_path / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
     monkeypatch.setattr(autostart, "_launch_agents_dir", lambda: str(agents))
+    # 零真实副作用：不得真的动用户的 launchd
+    monkeypatch.setattr(autostart, "_launchctl", lambda *a: None)
     return agents
 
 
@@ -621,7 +627,7 @@ def test_legacy_absent(monkeypatch):
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_autostart.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_autostart.py -v`
 Expected: FAIL —— `ModuleNotFoundError: No module named 'sit_monitor.autostart'`
 
 - [ ] **Step 3: 写实现**
@@ -654,6 +660,15 @@ def _launch_agents_dir():
     return os.path.expanduser("~/Library/LaunchAgents")
 
 
+def _launchctl(*args):
+    """所有 launchctl 调用的唯一出口 —— 单测打桩此处，避免真的动用户的 launchd。"""
+    try:
+        return subprocess.run(["launchctl", *args], capture_output=True,
+                              text=True, timeout=10)
+    except Exception:
+        return None
+
+
 def plist_path():
     return os.path.join(_launch_agents_dir(), f"{LABEL}.plist")
 
@@ -677,25 +692,20 @@ def enable(exe_path=None):
     p = plist_path()
     with open(p, "wb") as f:
         plistlib.dump(d, f)
-    subprocess.run(["launchctl", "load", "-w", p],
-                   capture_output=True, timeout=10)
+    _launchctl("load", "-w", p)
 
 
 def disable():
     """卸载并删除 plist。不存在时静默返回（幂等）。"""
     p = plist_path()
     if os.path.exists(p):
-        subprocess.run(["launchctl", "unload", p],
-                       capture_output=True, timeout=10)
+        _launchctl("unload", p)
         os.remove(p)
 
 
 def _launchctl_list():
-    try:
-        return subprocess.run(["launchctl", "list"], capture_output=True,
-                              text=True, timeout=5).stdout
-    except Exception:
-        return ""
+    r = _launchctl("list")
+    return r.stdout if r is not None else ""
 
 
 def legacy_loaded():
@@ -709,7 +719,7 @@ def legacy_loaded():
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_autostart.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_autostart.py -v`
 Expected: 8 passed
 
 - [ ] **Step 5: 提交**
@@ -755,7 +765,7 @@ def test_i18n_keys_exist_in_both_languages():
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_autostart.py::test_i18n_keys_exist_in_both_languages -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_autostart.py::test_i18n_keys_exist_in_both_languages -v`
 Expected: FAIL —— `zh 缺 tray.menu.autostart`
 
 - [ ] **Step 3: 加 i18n 键**
@@ -778,7 +788,7 @@ Expected: FAIL —— `zh 缺 tray.menu.autostart`
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_autostart.py -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_autostart.py -v`
 Expected: 9 passed
 
 - [ ] **Step 5: 接线菜单项**
@@ -819,7 +829,7 @@ Expected: 9 passed
 
 ```bash
 cd ~/personal-projects/sit-position
-SITMONITOR_ALLOW_DUP=1 python -m sit_monitor --tray
+SITMONITOR_ALLOW_DUP=1 .venv/bin/python -m sit_monitor --tray
 ```
 
 在托盘菜单切到进阶模式，点「开机自启」两次（开→关），确认：
@@ -867,7 +877,7 @@ def test_main_has_no_hardcoded_brew_label():
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/test_autostart.py::test_main_has_no_hardcoded_brew_label -v`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/test_autostart.py::test_main_has_no_hardcoded_brew_label -v`
 Expected: FAIL
 
 - [ ] **Step 3: 改实现**
@@ -912,7 +922,7 @@ def _warn_if_other_service_running():
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cd ~/personal-projects/sit-position && python -m pytest tests/ -q`
+Run: `cd ~/personal-projects/sit-position && .venv/bin/python -m pytest tests/ -q`
 Expected: 全部通过
 
 - [ ] **Step 5: 提交**
@@ -1328,7 +1338,7 @@ Expected: `com.zoubenjia.sitmonitor` 的条目时间戳是 Step 7 那次，**没
 
 ```bash
 cd ~/personal-projects/sit-position
-python -m pytest tests/ -q
+.venv/bin/python -m pytest tests/ -q
 git checkout main && git merge --no-ff design/sitmonitor-cask-tcc
 ```
 
