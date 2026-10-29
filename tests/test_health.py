@@ -227,12 +227,14 @@ from sit_monitor.health import should_release_camera, CAMERA_KEEP_OPEN_MAX_INTER
 
 
 def test_short_interval_keeps_camera_open():
-    # 坏姿势 2s、好姿势 5~10s 一轮：重开摄像头比推理贵得多，不应释放
+    # 坏姿势 2s 一轮：重开摄像头比推理贵得多，不应释放
     assert should_release_camera(2.0) is False
-    assert should_release_camera(10.0) is False
     assert should_release_camera(CAMERA_KEEP_OPEN_MAX_INTERVAL) is False
 
 
 def test_long_interval_releases_camera():
+    # 好姿势 5~10s 一轮：常开时 cameracaptured 的开销比重开还大
+    assert should_release_camera(5.0) is True
+    assert should_release_camera(10.0) is True
     assert should_release_camera(20.0) is True   # 省电模式 normal*2
     assert should_release_camera(60.0) is True

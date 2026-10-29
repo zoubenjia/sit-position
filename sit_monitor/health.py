@@ -111,9 +111,11 @@ SAVER_BAD_INTERVAL = 5.0          # 省电模式下坏姿势的加密间隔（�
 # 实测（2026-10-30，M4 MacBook）：重开一次摄像头（AVFoundation 初始化 + 预热）
 # 约 1.2~1.4 CPU 秒，摄像头开着闲置只占 ~3%，一轮 pose+face 推理才 ~27ms。
 # 坏姿势 2s 一轮时几乎一直在开关摄像头，"释放省电"反而最费电：
-# 保持开着后整体 CPU 55% → 7.6%。好姿势 5~10s 一轮同理（重开 ~23%），一并覆盖；
-# 省电模式（≥20s）和极低频（60s）仍按间隔释放。
-CAMERA_KEEP_OPEN_MAX_INTERVAL = 15.0
+# 保持开着后本进程 CPU 55% → 7.6%。
+# 但不能把好姿势 5~10s 一轮也覆盖：摄像头开着时系统的 cameracaptured 持续占 ~20%，
+# 实测阈值 15s（常开）合计能耗 24~26，阈值 3s（好姿势仍释放）只有 18~20，
+# 还没算摄像头传感器本身的功耗。
+CAMERA_KEEP_OPEN_MAX_INTERVAL = 3.0
 
 
 def should_release_camera(interval):
