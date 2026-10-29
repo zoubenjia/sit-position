@@ -107,6 +107,19 @@ POWER_CRITICAL_EXIT = 15    # 回升到此电量才退出极低频
 CRITICAL_INTERVAL_SECONDS = 60.0  # 极低频模式的固定检测间隔
 SAVER_BAD_INTERVAL = 5.0          # 省电模式下坏姿势的加密间隔（正常是 2s）
 
+# 检测间隔不超过此值时，两轮之间保持摄像头开着。
+# 实测（2026-10-30，M4 MacBook）：重开一次摄像头（AVFoundation 初始化 + 预热）
+# 约 1.2~1.4 CPU 秒，摄像头开着闲置只占 ~3%，一轮 pose+face 推理才 ~27ms。
+# 坏姿势 2s 一轮时几乎一直在开关摄像头，"释放省电"反而最费电：
+# 保持开着后整体 CPU 55% → 7.6%。好姿势 5~10s 一轮同理（重开 ~23%），一并覆盖；
+# 省电模式（≥20s）和极低频（60s）仍按间隔释放。
+CAMERA_KEEP_OPEN_MAX_INTERVAL = 15.0
+
+
+def should_release_camera(interval):
+    """两轮检测之间是否释放摄像头：间隔长才释放（省电、不与视频通话争用）。"""
+    return interval > CAMERA_KEEP_OPEN_MAX_INTERVAL
+
 
 def power_mode(battery_percent, on_ac_power, current_mode="normal"):
     """按电量决定运行模式："normal" / "saver" / "critical"。

@@ -221,3 +221,18 @@ def test_paused_beats_process_restart():
     # 暂停态优先：锁屏时绝不能升级到重启进程
     assert watchdog_action(True, WATCHDOG_STALE_SECONDS + 999, WATCHDOG_MAX_RESTARTS,
                            paused=True, seconds_since_process_restart=None) == "ok"
+
+
+from sit_monitor.health import should_release_camera, CAMERA_KEEP_OPEN_MAX_INTERVAL
+
+
+def test_short_interval_keeps_camera_open():
+    # 坏姿势 2s、好姿势 5~10s 一轮：重开摄像头比推理贵得多，不应释放
+    assert should_release_camera(2.0) is False
+    assert should_release_camera(10.0) is False
+    assert should_release_camera(CAMERA_KEEP_OPEN_MAX_INTERVAL) is False
+
+
+def test_long_interval_releases_camera():
+    assert should_release_camera(20.0) is True   # 省电模式 normal*2
+    assert should_release_camera(60.0) is True

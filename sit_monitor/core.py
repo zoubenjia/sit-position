@@ -27,7 +27,7 @@ from sit_monitor.idle import (read_input_idle_seconds, read_on_ac_power, read_po
                               read_screen_locked, deep_sleep_decision, DEEP_SLEEP_POLL_SECONDS)
 from sit_monitor.health import (camera_failure_action, is_frame_too_dark,
                                 power_mode, power_adjusted_interval,
-                                should_pause_for_lock)
+                                should_pause_for_lock, should_release_camera)
 
 MODEL_PATH = model_path()
 FACE_MODEL_PATH = face_model_path()
@@ -383,9 +383,10 @@ class PostureMonitor:
                                     break
                         time.sleep(0.03)
                     else:
-                        # 非 debug：检测间隔内释放摄像头，不全程独占
-                        # （省电、不与视频通话等争用摄像头、降低 CPU）
-                        if cap is not None:
+                        # 非 debug：间隔长时在检测间隔内释放摄像头，不全程独占
+                        # （省电、不与视频通话等争用摄像头）；间隔短时保持开着，
+                        # 免得每轮都付一次重开 + 预热的代价
+                        if cap is not None and should_release_camera(interval):
                             cap.release()
                             cap = None
                         self._sleep(min(wait, 1.0))
