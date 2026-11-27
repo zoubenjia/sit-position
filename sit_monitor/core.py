@@ -23,6 +23,7 @@ from sit_monitor.tts import speak
 
 from sit_monitor.paths import model_path, face_model_path, log_dir, progression_state_path
 from sit_monitor.progression import ProgressionTracker
+from sit_monitor.sit_timer import update_stance_timer, is_away_break
 from sit_monitor.idle import (read_input_idle_seconds, read_on_ac_power, read_power_state,
                               read_screen_locked, deep_sleep_decision, DEEP_SLEEP_POLL_SECONDS)
 from sit_monitor.health import (camera_failure_action, is_frame_too_dark,
@@ -266,6 +267,7 @@ class PostureMonitor:
         media_paused = False
         last_media_toggle_time = 0  # 媒体切换冷却
         sit_start_time = None
+        stance_timers = {}  # {stance: (起点, 最后看到)}，见 sit_timer.py
         last_sit_notify_time = 0
         current_stance = "sitting"  # sitting 或 standing
         cap = None
@@ -530,8 +532,8 @@ class PostureMonitor:
                         away_accum += now - last_away_check
                     last_away_check = now
 
-                    if (now - away_start_time) >= 60 or away_accum >= 60:
-                        sit_start_time = None
+                    if is_away_break(now - away_start_time, away_accum):
+                        stance_timers = {}
 
                     away_duration = now - away_start_time
 
@@ -606,12 +608,12 @@ class PostureMonitor:
                         no_person_adjust_notified = False
                         no_person_preview_notified = False
 
-                    if sit_start_time is None:
-                        sit_start_time = now
-                    sit_minutes = (now - sit_start_time) / 60
-
                     lm = results.pose_landmarks[0]
                     current_stance = detect_stance(lm, s.stance_mode)
+                    # 坐/站分别计时；中断 ≥ BREAK_SECONDS（离开/锁屏/深度休眠/换姿态）即重计
+                    stance_timers, sit_start_time = update_stance_timer(
+                        stance_timers, current_stance, now)
+                    sit_minutes = (now - sit_start_time) / 60
 
                     sit_max_seconds = s.sit_max_minutes * 60
                     snoozed = now < self.snooze_until
