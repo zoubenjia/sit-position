@@ -46,6 +46,11 @@ class Settings:
     # Stance
     stance_mode: str = "auto"  # auto=自动检测, sitting=坐姿, standing=站姿
     progressive_enabled: bool = True  # 渐进式纠正计划（默认开，从宽松阈值起步）
+    # 智能提醒（alerts.py）：分级升级+无视退避+每小时预算；关掉回到旧的固定 cooldown
+    smart_alerts: bool = True
+    nudge_enabled: bool = True        # 第二级：屏幕边缘泛红
+    alerts_per_hour: int = 12
+    baseline_enabled: bool = True     # 肩斜/头歪扣个人基线（baseline.py）
     # UI
     simple_mode: bool = True  # True=精简菜单, False=完整菜单
     language: str = "zh"  # zh=中文, en=English
