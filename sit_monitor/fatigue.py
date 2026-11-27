@@ -82,6 +82,10 @@ def head_pitch(landmarks):
     return math.degrees(angle_rad)
 
 
+SPARSE_GAP = 1.0             # 采样间隔大于此值视为稀疏采样
+SPARSE_CLOSED_SAMPLES = 3    # 稀疏采样下连续闭眼多少次才算 very_tired
+
+
 class FatigueTracker:
     """滑动窗口统计 + 疲劳等级判定
 
@@ -107,6 +111,12 @@ class FatigueTracker:
 
         # 头部下垂
         self._head_droop_start = None       # 头部下垂开始时间
+
+        # 稀疏采样（坐姿主循环 5~10s 才调一次）时，两次采样之间眼睛开合不可知：
+        # 「闭眼 >2s」和眨眼计数都不成立。实测 157 条疲劳提醒全是 very_tired，
+        # 就是相邻两帧恰好 EAR 偏低（低头看键盘）被当成闭眼 5s+。
+        self._last_update = None
+        self._closed_samples = 0            # 连续闭眼采样数
 
         # 当前状态
         self.level = "normal"
@@ -137,11 +147,25 @@ class FatigueTracker:
 
         is_very_tired = False
         is_tired = False
+        sparse = (self._last_update is not None
+                  and now - self._last_update > SPARSE_GAP)
+        self._last_update = now
 
         # --- 眨眼检测 ---
         eye_closed = self.ear < self.ear_threshold
+        self._closed_samples = self._closed_samples + 1 if eye_closed else 0
+        if sparse:
+            # 只认「连续多次采样都闭眼」（≥10s 量级）为真困；眨眼频率无法统计
+            if self._closed_samples >= SPARSE_CLOSED_SAMPLES:
+                is_very_tired = True
+            self._eye_closed = False
+            self._eye_closed_start = None
+            self._blink_times.clear()
+            eye_closed = None  # 跳过下方密集采样逻辑
 
-        if eye_closed:
+        if eye_closed is None:
+            pass
+        elif eye_closed:
             if not self._eye_closed:
                 # 刚闭上眼
                 self._eye_closed = True
@@ -216,6 +240,8 @@ class FatigueTracker:
         self._mouth_open = False
         self._mouth_open_start = None
         self._head_droop_start = None
+        self._last_update = None
+        self._closed_samples = 0
         self.level = "normal"
         self.blink_rate = 0.0
         self.yawn_count = 0
