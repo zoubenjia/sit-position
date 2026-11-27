@@ -73,3 +73,21 @@ class TestWeeklyReport:
             assert "合计" in text
         finally:
             os.unlink(path)
+
+
+def test_daily_summary_alert_effect(tmp_path):
+    from sit_monitor.report import daily_summary_text
+    ts = datetime.now().isoformat()
+    path = tmp_path / "posture.jsonl"
+    _write_log([
+        {"ts": ts, "event": "good"},
+        {"ts": ts, "event": "alert_outcome", "outcome": "fixed", "response_s": 20.0},
+        {"ts": ts, "event": "alert_outcome", "outcome": "fixed", "response_s": 40.0},
+        {"ts": ts, "event": "alert_outcome", "outcome": "ignored"},
+    ], str(path))
+    with patch("sit_monitor.report.LOG_FILE", str(path)):
+        s = daily_summary()
+        text = daily_summary_text()
+    assert s["fix_rate"] == 67 and s["alerts_ignored"] == 1
+    assert s["median_response_s"] == 40.0
+    assert "67%" in text

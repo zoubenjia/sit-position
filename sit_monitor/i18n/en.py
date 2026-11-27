@@ -307,6 +307,7 @@ STRINGS: dict[str, str] = {
     "report.no_daily_data": "No posture data for today",
     "report.daily_header": "\ud83d\udcca {date} Posture Report",
     "report.daily_body": "Good {good_min}min / Bad {bad_min}min\n{total} checks, {pct}% good\nPosture alerts {alerts} | Sitting alerts {sit_alerts}",
+    "report.daily_alert_effect": "Alert fix rate {rate}% ({fixed} fixed / {ignored} ignored), median {median:.0f}s to fix",
     "report.no_weekly_data": "No posture data in the last 7 days",
     "report.weekly_title": "\ud83d\udcca 7-Day Posture Report",
     "report.col_date": "Date",

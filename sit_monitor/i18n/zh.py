@@ -307,6 +307,7 @@ STRINGS: dict[str, str] = {
     "report.no_daily_data": "今日暂无坐姿数据",
     "report.daily_header": "📊 {date} 坐姿日报",
     "report.daily_body": "良好 {good_min}min / 不良 {bad_min}min\n检测 {total} 次，良好率 {pct}%\n坐姿提醒 {alerts} 次 | 久坐提醒 {sit_alerts} 次",
+    "report.daily_alert_effect": "提醒改正率 {rate}%（改正 {fixed} / 无视 {ignored}），改正用时中位 {median:.0f}s",
     "report.no_weekly_data": "最近 7 天暂无坐姿数据",
     "report.weekly_title": "📊 最近 7 天坐姿报告",
     "report.col_date": "日期",
