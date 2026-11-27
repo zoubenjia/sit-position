@@ -61,6 +61,7 @@ STRINGS: dict[str, str] = {
     "tray.menu.progressive": "渐进式计划",
     "tray.menu.stage_adjust": "调整阶段",
     "tray.progress.summary": "纠正计划：阶段 {stage}/{max} · 今日良好率 {ratio}% · 连续达标 {met}/{goal} 天",
+    "tray.progress.baseline": " · 已按个人基线校准（头 {head:+.1f}° 肩 {shoulder:+.1f}°）",
     "progression.advance.title": "🎉 进阶啦",
     "progression.advance.msg": "恭喜进入阶段 {stage}！坐姿标准又近了一步",
     "tray.menu.start_monitoring": "开始监控",

@@ -519,6 +519,13 @@ class TrayApp(rumps.App):
                 stage=s["stage"], max=s["max_stage"],
                 ratio=int(s["today_ratio"] * 100),
                 met=s["consecutive_met"], goal=s["goal_days"])
+            # 基线校准是静默生效的，必须让用户看见扣掉了多少（偏大多半是摄像头没正对）
+            base = getattr(mon, "baseline", None)
+            if base is not None and self.settings.baseline_enabled:
+                off = base.offsets()
+                if max(abs(off["shoulder"]), abs(off["head_tilt"])) >= 3.0:
+                    self._mi_progress.title += t("tray.progress.baseline",
+                                                 head=off["head_tilt"], shoulder=off["shoulder"])
 
     def _update_posture_hint(self, state, details):
         """实时更新菜单顶部的姿势提示"""

@@ -61,6 +61,7 @@ STRINGS: dict[str, str] = {
     "tray.menu.progressive": "Progressive plan",
     "tray.menu.stage_adjust": "Adjust stage",
     "tray.progress.summary": "Plan: stage {stage}/{max} \u00b7 today {ratio}% good \u00b7 streak {met}/{goal} days",
+    "tray.progress.baseline": " \u00b7 calibrated to your baseline (head {head:+.1f}\u00b0 shoulder {shoulder:+.1f}\u00b0)",
     "progression.advance.title": "\U0001f389 Level up",
     "progression.advance.msg": "Welcome to stage {stage}! One step closer to ideal posture",
     "tray.menu.start_monitoring": "Start Monitoring",
