@@ -59,3 +59,19 @@ def test_evaluate_posture_applies_head_offset():
     assert "head_tilt" in problems and details["head_tilt_dir"] == -1
     bad, details, _, problems = evaluate_posture(lm, th, offsets={"head_tilt": -9.0})
     assert "head_tilt" not in problems
+
+
+def test_real_bad_posture_not_absorbed():
+    """端正 3 小时后真的歪头 -16°（阈值 12），基线不能被拖过去。"""
+    b = BaselineTracker()
+    th = {"shoulder": 10, "head_tilt": 12}
+    feed_th = lambda n, h: [b.add({"shoulder": 0.0, "head_tilt": h}, th) for _ in range(n)]
+    feed_th(2000, -1.0)
+    feed_th(2000, -16.0)
+    assert abs(b.offsets()["head_tilt"] - (-1.0)) < 0.5
+
+
+def test_non_dict_json_falls_back(tmp_path):
+    p = tmp_path / "baseline.json"
+    p.write_text("[1, 2, 3]")
+    assert BaselineTracker(str(p)).offsets() == {"shoulder": 0.0, "head_tilt": 0.0}

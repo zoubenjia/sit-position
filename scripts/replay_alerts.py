@@ -88,7 +88,7 @@ def replay(frames, th, bad_seconds, cooldown):
         if prev_t is not None and e["t"] - prev_t > GAP_RESET:
             sched.reset_presence()
         prev_t = e["t"]
-        base.add({"shoulder": signed(e, "shoulder"), "head_tilt": signed(e, "head_tilt")})
+        base.add({"shoulder": signed(e, "shoulder"), "head_tilt": signed(e, "head_tilt")}, th)
         bad = is_bad(e, th, base.offsets())
         if bad:
             days[d]["new_bad_frames"] += 1

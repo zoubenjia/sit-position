@@ -22,7 +22,7 @@ def test_no_alert_before_bad_seconds():
 
 def test_escalates_notify_then_nudge_then_gives_up():
     s = AlertScheduler(bad_seconds=30, base_cooldown=120)
-    fired = run(s, 0, 400, True)
+    fired = run(s, 0, 380, True)           # 150 放弃，退避到 390
     assert [lv for _, lv in fired] == [LEVEL_NOTIFY, LEVEL_NUDGE]
     assert fired[1][0] - fired[0][0] >= ESCALATE_GAP
     out = s.pop_outcomes()
@@ -32,16 +32,16 @@ def test_escalates_notify_then_nudge_then_gives_up():
 
 def test_voice_level_only_when_enabled():
     s = AlertScheduler(bad_seconds=30, voice_enabled=True)
-    fired = run(s, 0, 400, True)
+    fired = run(s, 0, 300, True)
     assert [lv for _, lv in fired] == [LEVEL_NOTIFY, LEVEL_NUDGE, LEVEL_VOICE]
 
 
 def test_fix_resets_and_records_response():
     s = AlertScheduler(bad_seconds=30)
     run(s, 0, 40, True)            # 30s 处首条提醒
-    run(s, 40, 50, False)          # 两次 good → 改正
+    run(s, 40, 55, False)          # 三次 good → 改正（第三次在 50s）
     out = s.pop_outcomes()
-    assert out == [{"outcome": "fixed", "level": LEVEL_NOTIFY, "response_s": 15.0}]
+    assert out == [{"outcome": "fixed", "level": LEVEL_NOTIFY, "response_s": 20.0}]
     assert s.ignored_streak == 0
 
 
@@ -53,8 +53,8 @@ def test_backoff_doubles_on_repeated_ignore_and_caps():
         run(s, t, t + 200, True)
         cds.append(s.cooldown())
         t += 200
-        run(s, t, t + 10, False)   # 片段结束（已无视，不清零退避）
-        t += 10
+        run(s, t, t + 15, False)   # 片段结束（已无视，不清零退避）
+        t += 15
         t += s.cooldown()          # 等到退避结束
     assert cds[:3] == [240, 480, 900]
     assert max(cds) == MAX_COOLDOWN
@@ -68,12 +68,32 @@ def test_respects_backoff_window():
     assert run(s, 390, 400, True) == [(390, LEVEL_NOTIFY)]
 
 
-def test_hourly_budget_shared_across_kinds():
+def test_hourly_budget_shared_but_sit_exempt():
     s = AlertScheduler(hourly_budget=2)
-    assert s.allow("sit", 0)
-    assert s.allow("sit", 10)
-    assert not s.allow("sit", 20)
-    assert s.allow("sit", 3700)
+    assert s.allow("fatigue", 0)
+    assert s.allow("fatigue", 100)
+    assert not s.allow("fatigue", 200)     # 预算用尽
+    assert s.allow("sit", 210)             # 久坐不受预算限制
+    assert s.allow("fatigue", 3700)
+
+
+def test_persistent_bad_rearms_after_backoff():
+    """一直坏着不能升级两次后永久沉默：退避期满要重新提醒。"""
+    s = AlertScheduler(bad_seconds=30, base_cooldown=120)
+    fired = run(s, 0, 3 * 3600, True)
+    assert len(fired) >= 10
+    gaps = [b[0] - a[0] for a, b in zip(fired, fired[1:]) if b[1] == LEVEL_NOTIFY]
+    assert gaps == sorted(gaps)            # 退避递增
+    assert max(gaps) <= MAX_COOLDOWN + 2 * ESCALATE_GAP + 10
+
+
+def test_single_good_flicker_does_not_reset():
+    s = AlertScheduler(bad_seconds=30)
+    run(s, 0, 40, True)
+    s.posture_tick(40, False)
+    s.posture_tick(45, False)
+    s.posture_tick(50, True)
+    assert s.pop_outcomes() == []          # 两帧 good 不算改正
 
 
 def test_min_gap_blocks_fatigue_but_not_sit():

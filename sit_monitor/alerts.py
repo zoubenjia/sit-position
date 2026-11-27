@@ -19,12 +19,10 @@ LEVEL_NUDGE = 2        # 屏幕边缘泛红（不抢焦点、点穿）
 LEVEL_VOICE = 3        # 语音播报
 
 ESCALATE_GAP = 60.0    # 每级提醒后给多少秒改正，仍坏则升级
-RECOVER_TICKS = 2      # 连续多少次 good 才算改正（防抖）
+RECOVER_TICKS = 3      # 连续多少次 good 才算改正（与 core GOOD_STREAK_REQUIRED 一致）
 MAX_COOLDOWN = 900.0   # 退避封顶 15 分钟
 HOURLY_BUDGET = 12     # 每小时最多主动提醒条数（所有类别合计）
 MIN_GAP = 45.0         # 任意两条提醒的最小间隔（久坐提醒不受此限）
-
-PRIORITY = {"sit": 3, "posture": 2, "fatigue": 1}
 
 
 def pick_primary(problem_types, reasons, details, thresholds):
@@ -96,8 +94,16 @@ class AlertScheduler:
         self._good_ticks = 0
         if self._bad_start is None:
             self._bad_start = now
-        if snoozed or self._gave_up:
+        if snoozed:
             return None
+        if self._gave_up:
+            # 一轮升级被无视后，退避期满仍坏 → 本片段内重新从第一级开始
+            if now < self._next_allowed:
+                return None
+            self._gave_up = False
+            self._episode_level = 0
+            self._episode_first = None
+            self._episode_last = None
 
         levels = self._levels()
         if self._episode_level == 0:
@@ -152,11 +158,23 @@ class AlertScheduler:
         self._good_ticks = 0
 
     # ---- 其它类别（久坐/疲劳）----
+    def configure(self, bad_seconds, base_cooldown, voice_enabled, nudge_enabled, hourly_budget):
+        """每轮从设置同步（托盘菜单可随时改声音/bad_seconds）。"""
+        self.bad_seconds = bad_seconds
+        self.base_cooldown = base_cooldown
+        self.voice_enabled = voice_enabled
+        self.nudge_enabled = nudge_enabled
+        self.hourly_budget = hourly_budget
+
     def allow(self, kind, now):
-        """久坐/疲劳提醒发出前问一下；允许则记入预算。"""
-        if not self._budget_ok(now):
-            return False
-        if kind != "sit" and now - self._last_fire < MIN_GAP:
+        """久坐/疲劳提醒发出前问一下；允许则记入预算。
+
+        久坐提醒 45 分钟才一条，不受预算和最小间隔限制，否则会被坐姿提醒饿死。
+        """
+        if kind == "sit":
+            self._last_fire = now      # 让后续坐姿/疲劳错开，但不占预算
+            return True
+        if not self._budget_ok(now) or now - self._last_fire < MIN_GAP:
             return False
         # 坐姿片段正在升级中时让路给坐姿，避免同一分钟两条
         if kind == "fatigue" and self._episode_level and not self._gave_up:

@@ -10,25 +10,20 @@ log = logging.getLogger(__name__)
 EDGE = 18.0            # 泛红边宽度（pt）
 DURATION = 3.5         # 显示多久后淡出关闭
 
-_windows = []          # 持有引用，防止被回收
+_windows = []          # [(window, 过期时刻)]，持有引用防回收
+_view_cls = None       # ObjC 类只能注册一次，重复定义会抛 objc.error
 
 
-def show_edge_glow(duration=DURATION, color=(1.0, 0.25, 0.2)):
-    try:
-        import objc
-        from AppKit import (
-            NSWindow, NSView, NSScreen, NSColor, NSBezierPath, NSGradient,
-            NSBackingStoreBuffered, NSStatusWindowLevel, NSAnimationContext,
-        )
-        from Foundation import NSTimer, NSObject
-    except Exception:
-        log.debug("nudge: AppKit 不可用", exc_info=True)
-        return False
+def _edge_view_class(NSView, NSColor, NSGradient):
+    global _view_cls
+    if _view_cls is not None:
+        return _view_cls
 
-    r, g, b = color
+    class SitMonitorEdgeView(NSView):
+        color = (1.0, 0.25, 0.2)
 
-    class _EdgeView(NSView):
         def drawRect_(self, rect):
+            r, g, b = self.color
             bounds = self.bounds()
             w, h = bounds.size.width, bounds.size.height
             strong = NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 0.75)
@@ -40,6 +35,35 @@ def show_edge_glow(duration=DURATION, color=(1.0, 0.25, 0.2)):
             grad.drawInRect_angle_(((0, 0), (EDGE, h)), 0)            # 左
             grad.drawInRect_angle_(((w - EDGE, 0), (EDGE, h)), 180)   # 右
 
+    _view_cls = SitMonitorEdgeView
+    return _view_cls
+
+
+def sweep(now):
+    """关掉已过期的窗口。关闭 NSTimer 在系统睡眠后可能不触发，tray 每 tick 调一次兜底。"""
+    for item in list(_windows):
+        win, expires = item
+        if now >= expires:
+            try:
+                win.orderOut_(None)
+            except Exception:
+                pass
+            _windows.remove(item)
+
+
+def show_edge_glow(duration=DURATION):
+    try:
+        import time
+        from AppKit import (
+            NSWindow, NSView, NSScreen, NSColor, NSGradient,
+            NSBackingStoreBuffered, NSStatusWindowLevel,
+        )
+        from Foundation import NSTimer
+    except Exception:
+        log.debug("nudge: AppKit 不可用", exc_info=True)
+        return False
+
+    view_cls = _edge_view_class(NSView, NSColor, NSGradient)
     created = []
     for screen in NSScreen.screens():
         frame = screen.frame()
@@ -52,26 +76,19 @@ def show_edge_glow(duration=DURATION, color=(1.0, 0.25, 0.2)):
         win.setHasShadow_(False)
         # 所有桌面空间 + 全屏 app 之上都显示
         win.setCollectionBehavior_((1 << 0) | (1 << 8))
-        view = _EdgeView.alloc().initWithFrame_(((0, 0), frame.size))
+        view = view_cls.alloc().initWithFrame_(((0, 0), frame.size))
         win.setContentView_(view)
         win.setAlphaValue_(0.0)
         win.orderFrontRegardless()
         created.append(win)
 
+    expires = time.time() + duration
     for win in created:
         win.animator().setAlphaValue_(1.0)
-    _windows.extend(created)
+        _windows.append((win, expires))
 
-    def _close(_timer):
-        for win in created:
-            try:
-                win.orderOut_(None)
-            except Exception:
-                pass
-            if win in _windows:
-                _windows.remove(win)
-
-    NSTimer.scheduledTimerWithTimeInterval_repeats_block_(duration, False, _close)
+    NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+        duration, False, lambda _t: sweep(time.time() + 0.01))
     return True
 
 

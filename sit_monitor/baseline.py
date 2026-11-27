@@ -34,6 +34,8 @@ class BaselineTracker:
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, dict):
+                return
             for k in KEYS:
                 for v in data.get(k, [])[-WINDOW:]:
                     self._samples[k].append(float(v))
@@ -52,12 +54,20 @@ class BaselineTracker:
         except OSError:
             pass
 
-    def add(self, signed):
-        """signed: {"shoulder": 带符号角度或 None, "head_tilt": ...}"""
+    def add(self, signed, thresholds=None):
+        """signed: {"shoulder": 带符号角度或 None, "head_tilt": ...}
+
+        thresholds 给出时，只收「按当前基线判为正常」的样本：真歪头/真斜肩不进
+        基线，否则坏姿势会被逐渐吸收（坏姿势时检测更密，样本还会被放大）。
+        """
         for k in KEYS:
             v = signed.get(k)
-            if v is not None:
-                self._samples[k].append(float(v))
+            if v is None:
+                continue
+            th = (thresholds or {}).get(k)
+            if th is not None and abs(v - self._offsets[k]) > th:
+                continue
+            self._samples[k].append(float(v))
         self._since_save += 1
         if self._since_save % 20 == 0:
             self._recompute()

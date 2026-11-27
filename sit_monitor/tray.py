@@ -394,10 +394,11 @@ class TrayApp(rumps.App):
 
     def _check_nudge(self):
         """core 线程请求的屏幕边缘提示（提醒第二级），必须在主线程画。"""
+        from sit_monitor import nudge
+        nudge.sweep(time.time())
         mon = self.monitor
         if mon and getattr(mon, "pop_nudge", None) and mon.pop_nudge():
-            from sit_monitor.nudge import show_edge_glow
-            show_edge_glow()
+            nudge.show_edge_glow()
 
     def _check_power_mode(self):
         """电源模式变化时通知用户（行为变了必须让用户知道）。"""
