@@ -107,14 +107,20 @@ def detect_stance(landmarks, mode="auto"):
     return "sitting"
 
 
-def evaluate_posture(landmarks, thresholds):
+def evaluate_posture(landmarks, thresholds, offsets=None):
     """综合判定坐姿，返回 (is_bad, details_dict, reasons, problem_types)
 
     problem_types: 结构化问题标识列表，如 ["neck", "shoulder"]，
     用于驱动图标动态生成。
+    offsets: 个人基线（baseline.py），左右方向角度先减去它再判定。
     """
+    offsets = offsets or {}
     st = shoulder_tilt(landmarks)
     ht = head_tilt(landmarks)
+    if st is not None:
+        st -= offsets.get("shoulder", 0.0)
+    if ht is not None:
+        ht -= offsets.get("head_tilt", 0.0)
     hf = head_forward_angle(landmarks)
     tf = torso_forward_angle(landmarks)
 

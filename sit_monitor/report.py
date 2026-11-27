@@ -48,6 +48,10 @@ def daily_summary(date=None):
     bad = sum(1 for e in day_events if e["event"] == "bad")
     alerts = sum(1 for e in day_events if e["event"] == "posture_alert")
     sit_alerts = sum(1 for e in day_events if e["event"] == "sit_alert")
+    outcomes = [e for e in day_events if e["event"] == "alert_outcome"]
+    fixed = [e for e in outcomes if e.get("outcome") == "fixed"]
+    ignored = sum(1 for e in outcomes if e.get("outcome") == "ignored")
+    response = sorted(e.get("response_s", 0) for e in fixed)
 
     # 估算时长（从 start/stop 事件或检测间隔推算）
     starts = [e for e in day_events if e["event"] == "start"]
@@ -68,6 +72,11 @@ def daily_summary(date=None):
         "good_minutes": round(total_good_min, 1),
         "bad_minutes": round(total_bad_min, 1),
         "total_minutes": round(total_good_min + total_bad_min, 1),
+        # 提醒效果（智能提醒 alert_outcome）：改正率与改正用时中位数
+        "alerts_fixed": len(fixed),
+        "alerts_ignored": ignored,
+        "fix_rate": round(len(fixed) / len(outcomes) * 100) if outcomes else None,
+        "median_response_s": response[len(response) // 2] if response else None,
     }
 
 
@@ -82,6 +91,10 @@ def daily_summary_text(date=None):
             good_min=s['good_minutes'], bad_min=s['bad_minutes'],
             total=s['good_checks'] + s['bad_checks'], pct=s['good_pct'],
             alerts=s['alerts'], sit_alerts=s['sit_alerts'])
+        + (("\n" + t("report.daily_alert_effect", rate=s['fix_rate'],
+                      fixed=s['alerts_fixed'], ignored=s['alerts_ignored'],
+                      median=s['median_response_s'] or 0))
+           if s['fix_rate'] is not None else "")
     )
 
 

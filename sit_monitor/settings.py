@@ -10,6 +10,29 @@ from sit_monitor.paths import settings_path
 SETTINGS_PATH = settings_path()
 
 
+_INVALID = object()
+
+
+def _coerce(value, default):
+    """按默认值的类型校正手改 settings.json 里的值；校不了返回 _INVALID（用默认）。
+
+    null 或类型不对的数值会让主循环在比较/运算处抛异常（审查实测 alerts_per_hour: null）。
+    """
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.lower() in ("true", "false"):
+            return value.lower() == "true"
+        return _INVALID
+    if isinstance(default, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return _INVALID
+        return type(default)(value)
+    if isinstance(default, str):
+        return value if isinstance(value, str) else _INVALID
+    return value
+
+
 @dataclass
 class Settings:
     shoulder_threshold: float = 10.0
@@ -46,6 +69,11 @@ class Settings:
     # Stance
     stance_mode: str = "auto"  # auto=自动检测, sitting=坐姿, standing=站姿
     progressive_enabled: bool = True  # 渐进式纠正计划（默认开，从宽松阈值起步）
+    # 智能提醒（alerts.py）：分级升级+无视退避+每小时预算；关掉回到旧的固定 cooldown
+    smart_alerts: bool = True
+    nudge_enabled: bool = True        # 第二级：屏幕边缘泛红
+    alerts_per_hour: int = 12
+    baseline_enabled: bool = True     # 肩斜/头歪扣个人基线（baseline.py）
     # UI
     simple_mode: bool = True  # True=精简菜单, False=完整菜单
     language: str = "zh"  # zh=中文, en=English
@@ -81,8 +109,14 @@ class Settings:
             with open(p, "r", encoding="utf-8") as f:
                 data = json.load(f)
             # 只取已知字段
-            known = {f.name for f in cls.__dataclass_fields__.values()}
-            filtered = {k: v for k, v in data.items() if k in known}
+            defaults = cls()
+            filtered = {}
+            for k, v in data.items():
+                if k not in cls.__dataclass_fields__:
+                    continue
+                ok = _coerce(v, getattr(defaults, k))
+                if ok is not _INVALID:
+                    filtered[k] = ok
             return cls(**filtered)
         except (json.JSONDecodeError, TypeError):
             return cls()

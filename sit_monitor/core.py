@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import sys
 import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -15,14 +16,17 @@ import cv2
 import mediapipe as mp
 
 from sit_monitor.i18n import t
-from sit_monitor.posture import detect_stance, evaluate_posture
+from sit_monitor.posture import detect_stance, evaluate_posture, shoulder_tilt, head_tilt
 from sit_monitor.stats import Stats
 from sit_monitor.debug import draw_debug
 from sit_monitor.platform import send_notification, media_play_pause, is_in_call
 from sit_monitor.tts import speak
 
-from sit_monitor.paths import model_path, face_model_path, log_dir, progression_state_path
+from sit_monitor.paths import model_path, face_model_path, log_dir, progression_state_path, baseline_state_path
+from sit_monitor.alerts import AlertScheduler, pick_primary, LEVEL_NUDGE, LEVEL_VOICE
+from sit_monitor.baseline import BaselineTracker
 from sit_monitor.progression import ProgressionTracker
+from sit_monitor.sit_timer import BREAK_SECONDS, update_stance_timer, is_away_break
 from sit_monitor.idle import (read_input_idle_seconds, read_on_ac_power, read_power_state,
                               read_screen_locked, deep_sleep_decision, DEEP_SLEEP_POLL_SECONDS)
 from sit_monitor.health import (camera_failure_action, is_frame_too_dark,
@@ -86,6 +90,11 @@ class PostureMonitor:
         self.logger = setup_logging()
         self.stats = Stats()
         self.progression = ProgressionTracker(progression_state_path())
+        # 智能提醒：分级升级+无视退避+预算。cooldown 下限 120s——旧默认被调到 15s
+        # 后每天 ~300 条提醒、间隔中位 17s，用户已经学会无视。
+        self.alerts = AlertScheduler()   # 参数每轮由主循环 configure() 从设置同步
+        self.baseline = BaselineTracker(baseline_state_path())
+        self._nudge_pending = False  # 屏幕边缘提示须在主线程画，由 tray 轮询取走
         self.event_logger = setup_event_logging()
         # 电量分级模式，由主循环更新、tray 轮询读取（不走 on_state_change，
         # 那是姿势状态通道，混用会把菜单栏图标顶掉）
@@ -93,6 +102,13 @@ class PostureMonitor:
         # 预期暂停的原因（"lock"/"deep_sleep"/None）。tray 的看门狗据此
         # 区分"故意不检测"与"僵死"，否则暂停期会被反复误重启。
         self.paused_reason = None
+
+    def pop_nudge(self):
+        """tray 主线程轮询：有待显示的屏幕边缘提示则返回 True 并清除。"""
+        if self._nudge_pending:
+            self._nudge_pending = False
+            return True
+        return False
 
     def _notify_state(self, state, **details):
         if self.on_state_change:
@@ -266,6 +282,7 @@ class PostureMonitor:
         media_paused = False
         last_media_toggle_time = 0  # 媒体切换冷却
         sit_start_time = None
+        stance_timers = {}  # {stance: (起点, 最后看到)}，见 sit_timer.py
         last_sit_notify_time = 0
         current_stance = "sitting"  # sitting 或 standing
         cap = None
@@ -316,6 +333,7 @@ class PostureMonitor:
                         # 解锁后到检测时刻自动重建。锁屏往往持续数十分钟到数小时，
                         # 这段时间不该让模型 buffer 白占内存。
                         _release_landmarkers()
+                        self.alerts.reset_presence()
                         self._notify_state("stopped")
                     self._sleep(DEEP_SLEEP_POLL_SECONDS)
                     continue
@@ -530,8 +548,9 @@ class PostureMonitor:
                         away_accum += now - last_away_check
                     last_away_check = now
 
-                    if (now - away_start_time) >= 60 or away_accum >= 60:
-                        sit_start_time = None
+                    if is_away_break(now - away_start_time, away_accum):
+                        stance_timers = {}
+                        self.alerts.reset_presence()
 
                     away_duration = now - away_start_time
 
@@ -606,16 +625,21 @@ class PostureMonitor:
                         no_person_adjust_notified = False
                         no_person_preview_notified = False
 
-                    if sit_start_time is None:
-                        sit_start_time = now
-                    sit_minutes = (now - sit_start_time) / 60
-
                     lm = results.pose_landmarks[0]
                     current_stance = detect_stance(lm, s.stance_mode)
+                    # 坐/站分别计时；中断 ≥ BREAK_SECONDS（离开/锁屏/深度休眠/换姿态）即重计
+                    # 检测间隔很长（省电/大 interval）时同一姿态两次被看到也可能隔 120s+，
+                    # 不能当成休息，否则每帧都重计、久坐提醒永不触发
+                    stance_timers, sit_start_time = update_stance_timer(
+                        stance_timers, current_stance, now,
+                        break_seconds=max(BREAK_SECONDS, interval * 3))
+                    sit_minutes = (now - sit_start_time) / 60
 
                     sit_max_seconds = s.sit_max_minutes * 60
                     snoozed = now < self.snooze_until
-                    if not snoozed and (now - sit_start_time) >= sit_max_seconds and (now - last_sit_notify_time) >= sit_max_seconds:
+                    if (not snoozed and (now - sit_start_time) >= sit_max_seconds
+                            and (now - last_sit_notify_time) >= sit_max_seconds
+                            and (not s.smart_alerts or self.alerts.allow("sit", now))):
                         if current_stance == "standing":
                             alert_title = t("core.stand_alert_title")
                             alert_msg = t("core.stand_alert_msg", minutes=sit_minutes)
@@ -633,7 +657,21 @@ class PostureMonitor:
                         self.stats.sit_notifications_sent += 1
                         last_sit_notify_time = now
 
-                    is_bad, details, reasons, problem_types = evaluate_posture(lm, thresholds)
+                    offsets = None
+                    if s.baseline_enabled:
+                        self.baseline.add({"shoulder": shoulder_tilt(lm), "head_tilt": head_tilt(lm)},
+                                          thresholds)
+                        offsets = self.baseline.offsets()
+                    is_bad, details, reasons, problem_types = evaluate_posture(lm, thresholds, offsets)
+                    # 托盘可随时改声音/bad_seconds，每轮同步；边缘提示只有托盘主线程能画
+                    self.alerts.configure(
+                        bad_seconds=s.bad_seconds,
+                        base_cooldown=max(s.cooldown, 120),
+                        voice_enabled=s.sound,
+                        nudge_enabled=(s.nudge_enabled and sys.platform == "darwin"
+                                       and self.on_state_change is not None),
+                        hourly_budget=s.alerts_per_hour,
+                    )
 
                     # --- 运动判定：与上次角度对比，几乎没变就累计 stable_streak ---
                     _MOTION_KEYS = ("shoulder", "head_tilt", "neck", "torso")
@@ -661,7 +699,9 @@ class PostureMonitor:
                                 face_results.face_landmarks[0], now
                             )
                             # 疲劳提醒
-                            if fatigue_level != "normal" and not snoozed and (now - last_fatigue_notify_time) >= s.fatigue_cooldown:
+                            if (fatigue_level != "normal" and not snoozed
+                                    and (now - last_fatigue_notify_time) >= s.fatigue_cooldown
+                                    and (not s.smart_alerts or self.alerts.allow("fatigue", now))):
                                 if fatigue_level == "very_tired":
                                     fatigue_msg = t("core.fatigue_very_tired")
                                 else:
@@ -709,7 +749,26 @@ class PostureMonitor:
                             bad_start_time = now
                         bad_duration = now - bad_start_time
 
-                        if not snoozed and bad_duration >= s.bad_seconds and (now - last_notify_time) >= s.cooldown:
+                        if s.smart_alerts:
+                            level = self.alerts.posture_tick(now, True, snoozed=snoozed)
+                            if level:
+                                _, primary = pick_primary(problem_types, reasons, details, thresholds)
+                                posture_title_key = "core.posture_alert_title_standing" if current_stance == "standing" else "core.posture_alert_title"
+                                if level == LEVEL_NUDGE:
+                                    self._nudge_pending = True
+                                elif level == LEVEL_VOICE:
+                                    if not (s.call_mute and is_in_call()):
+                                        speak(primary)
+                                else:
+                                    # 横幅不带声音：语音只作为最后一级
+                                    send_notification(t(posture_title_key),
+                                                      t("core.posture_alert_msg", msg=primary),
+                                                      sound=False, use_notification_center=use_nc)
+                                log_event(self.logger, "posture_alert", reasons=[primary],
+                                          all_reasons=list(reasons), level=level,
+                                          offsets=offsets, sit_minutes=round(sit_minutes, 1))
+                                self.stats.notifications_sent += 1
+                        elif not snoozed and bad_duration >= s.bad_seconds and (now - last_notify_time) >= s.cooldown:
                             msg = "、".join(reasons)
                             if sit_minutes >= s.sit_max_minutes:
                                 suffix_key = "core.stand_reminder_suffix" if current_stance == "standing" else "core.sit_reminder_suffix"
@@ -734,10 +793,19 @@ class PostureMonitor:
                             + " | ".join(f"{k}:{v:.1f}°" if v else f"{k}:N/A" for k, v in details.items())
                         )
                     else:
+                        fixed_after_alert = False
+                        if s.smart_alerts:
+                            self.alerts.posture_tick(now, False, snoozed=snoozed)
+                            for _o in self.alerts.pop_outcomes():
+                                log_event(self.logger, "alert_outcome", **_o)
+                                fixed_after_alert = fixed_after_alert or _o["outcome"] == "fixed"
                         good_streak += 1
                         if good_streak >= GOOD_STREAK_REQUIRED and bad_start_time is not None:
                             # 真正恢复了，播报正向反馈（仅在坏姿势已触发过提醒后）
-                            if s.sound and (now - bad_start_time) >= s.bad_seconds:
+                            if s.smart_alerts:
+                                if s.sound and fixed_after_alert and not (s.call_mute and is_in_call()):
+                                    speak(t("core.good_posture_tts"))
+                            elif s.sound and (now - bad_start_time) >= s.bad_seconds:
                                 if not (s.call_mute and is_in_call()):
                                     speak(t("core.good_posture_tts"))
                             bad_start_time = None
@@ -759,6 +827,9 @@ class PostureMonitor:
                             t(good_status_key, minutes=sit_minutes)
                             + " | ".join(f"{k}:{v:.1f}°" if v else f"{k}:N/A" for k, v in details.items())
                         )
+
+                    for _o in self.alerts.pop_outcomes():
+                        log_event(self.logger, "alert_outcome", **_o)
 
                     state = "bad" if is_bad else "good"
                     fatigue_info = None
@@ -815,5 +886,6 @@ class PostureMonitor:
                 cap.release()
             if self.debug:
                 cv2.destroyAllWindows()
+            self.baseline.save()
             print(t("core.exited"))
             self._notify_state("stopped")

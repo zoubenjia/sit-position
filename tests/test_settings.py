@@ -128,3 +128,16 @@ class TestSettingsApplyArgs:
         assert s.shoulder_threshold == 9.0
         # sound=False 是默认值，不应覆盖已保存的 True
         assert s.sound is True
+
+
+def test_load_coerces_bad_values(tmp_path):
+    import json as _json
+    from sit_monitor.settings import Settings
+    p = tmp_path / "settings.json"
+    p.write_text(_json.dumps({"alerts_per_hour": None, "cooldown": "x", "smart_alerts": "false",
+                              "bad_seconds": 20.0, "neck_threshold": 18, "nickname": 3}))
+    s = Settings.load(str(p))
+    assert s.alerts_per_hour == 12 and s.cooldown == 180
+    assert s.smart_alerts is False
+    assert s.bad_seconds == 20 and isinstance(s.bad_seconds, int)
+    assert s.neck_threshold == 18.0 and s.nickname == "匿名用户"

@@ -79,6 +79,10 @@ def progression_state_path() -> str:
     return os.path.join(log_dir(), "progression.json")
 
 
+def baseline_state_path() -> str:
+    return os.path.join(log_dir(), "baseline.json")
+
+
 def sync_state_path() -> str:
     return os.path.join(log_dir(), "sync_state.json")
 
