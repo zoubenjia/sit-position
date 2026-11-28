@@ -78,13 +78,12 @@ def show_edge_glow(duration=DURATION):
         win.setCollectionBehavior_((1 << 0) | (1 << 8))
         view = view_cls.alloc().initWithFrame_(((0, 0), frame.size))
         win.setContentView_(view)
-        win.setAlphaValue_(0.0)
         win.orderFrontRegardless()
         created.append(win)
 
     expires = time.time() + duration
+    # 不用 animator() 淡入：菜单栏 app 里少碰 Core Animation，排查图标卡住时先排除它
     for win in created:
-        win.animator().setAlphaValue_(1.0)
         _windows.append((win, expires))
 
     NSTimer.scheduledTimerWithTimeInterval_repeats_block_(

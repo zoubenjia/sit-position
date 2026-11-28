@@ -46,6 +46,17 @@ _ICON_FILES = {
 }
 
 
+def _log_tray_error(where):
+    """把主线程定时器里的异常写进 logs/tray-errors.log（stderr 可能被丢弃）。"""
+    import traceback
+    try:
+        from sit_monitor.paths import log_dir
+        with open(os.path.join(log_dir(), "tray-errors.log"), "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%F %T')} {where}\n{traceback.format_exc()}\n")
+    except Exception:
+        pass
+
+
 class TrayApp(rumps.App):
     def __init__(self, settings: Settings, debug=False):
         _init_icon = _gen_symbol_path("gray") if _HAS_ICON_GEN else _ICON_FILES["stopped"]
@@ -381,10 +392,14 @@ class TrayApp(rumps.App):
         """主线程定时器：安全地更新 UI"""
         # 进度/进阶通知不受 _ui_dirty 限制：跨天进阶可能发生在稳态期间，
         # 在主线程 pop 事件可避免跨线程调 AppKit。
-        self._update_progress_menu()
-        self._check_health()
-        self._check_power_mode()
-        self._check_nudge()
+        # 辅助检查各自兜底：任何一个抛异常都不能挡住下面的图标刷新
+        # （rumps 会吞掉定时器回调异常，表现就是「图标卡住」且无日志）
+        for step in (self._update_progress_menu, self._check_health,
+                     self._check_power_mode, self._check_nudge):
+            try:
+                step()
+            except Exception:
+                _log_tray_error(step.__name__)
         if not self._ui_dirty:
             return
         self._ui_dirty = False
