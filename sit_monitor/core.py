@@ -693,11 +693,13 @@ class PostureMonitor:
 
                     # --- 疲劳检测（复用 person_present 阶段的 face_results）---
                     fatigue_level = "normal"
+                    face_sampled = False
                     if s.fatigue_enabled and fatigue_tracker and face_detected:
                         if face_results.face_landmarks:
                             fatigue_level = fatigue_tracker.update(
                                 face_results.face_landmarks[0], now
                             )
+                            face_sampled = True
                             # 疲劳提醒
                             if (fatigue_level != "normal" and not snoozed
                                     and (now - last_fatigue_notify_time) >= s.fatigue_cooldown
@@ -726,6 +728,10 @@ class PostureMonitor:
                     log_data = {k: round(v, 1) if v is not None else None for k, v in details.items()}
                     log_data["sit_minutes"] = round(sit_minutes, 1)
                     log_data["stance"] = current_stance
+                    if face_sampled:
+                        # 逐帧记 EAR/pitch，攒几天数据后定个人闭眼阈值（固定 0.2 对低头看屏的人偏高）
+                        log_data["ear"] = round(fatigue_tracker.ear, 3)
+                        log_data["pitch"] = round(fatigue_tracker.pitch, 1)
                     if fatigue_level != "normal":
                         log_data["fatigue"] = fatigue_level
                     state_str = "bad" if is_bad else "good"
