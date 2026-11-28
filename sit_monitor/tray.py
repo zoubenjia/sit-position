@@ -338,7 +338,9 @@ class TrayApp(rumps.App):
 
     def _icon_symbol(self, state, details):
         """根据状态+细节决定菜单栏符号。
-        优先级：运动 > 待机 > 疲劳 > 久坐 > 姿势偏 > 好。"""
+        优先级：运动 > 待机 > 疲劳 > 姿势偏 > 久坐 > 好。
+        久坐不能压过姿势：坐满 45 分钟后图标若固定成时钟，姿势好坏都不再变，
+        用户看到的就是「图标卡住」（11-28 两次，都恰在 sit_alert 那一刻开始）。"""
         if state == "exercise":
             return "exercise"
         if state == "camera_error":
@@ -348,8 +350,6 @@ class TrayApp(rumps.App):
         fatigue = details.get("fatigue") or {}
         if fatigue.get("level") in ("tired", "very_tired"):
             return "moon"
-        if details.get("sit_minutes", 0) >= self.settings.sit_max_minutes:
-            return "clock"
         problems = details.get("problems") or []
         ang = details.get("details") or {}
         if problems:
@@ -361,6 +361,8 @@ class TrayApp(rumps.App):
             if "shoulder" in problems:
                 # shoulder_dir: +1=左肩高, -1=右肩高
                 return "shoulder_left" if ang.get("shoulder_dir", 0) > 0 else "shoulder_right"
+        if details.get("sit_minutes", 0) >= self.settings.sit_max_minutes:
+            return "clock"
         return "good"
 
     def _set_icon(self, state, details=None):
