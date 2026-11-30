@@ -58,7 +58,7 @@ def show_edge_glow(duration=DURATION):
             NSWindow, NSView, NSScreen, NSColor, NSGradient,
             NSBackingStoreBuffered, NSStatusWindowLevel,
         )
-        from Foundation import NSTimer
+        from Foundation import NSTimer, NSRunLoop, NSRunLoopCommonModes
     except Exception:
         log.debug("nudge: AppKit 不可用", exc_info=True)
         return False
@@ -86,8 +86,10 @@ def show_edge_glow(duration=DURATION):
     for win in created:
         _windows.append((win, expires))
 
-    NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+    # 加到 CommonModes：任何模态框（含系统弹窗）期间默认模式定时器不触发，红边会一直留着
+    timer = NSTimer.timerWithTimeInterval_repeats_block_(
         duration, False, lambda _t: sweep(time.time() + 0.01))
+    NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
     return True
 
 

@@ -1417,8 +1417,22 @@ class TrayApp(rumps.App):
         # runloop 上的 NSTimer（UI 刷新停摆、菜单栏定格），而 App Nap 不发
         # 睡眠唤醒通知、观察者救不回来。持有活动断言即可根治。
         self._disable_app_nap()
+        self._disable_window_restore_prompt()
 
         super().run()
+
+    def _disable_window_restore_prompt(self):
+        """关掉「上次意外退出，是否重新打开窗口」的系统询问。
+
+        菜单栏 app 没有 Dock 图标，这个模态框常被挡住看不见，却会卡死主线程：
+        图标不刷新、屏幕红边关不掉（11-30 launchd 拉起后 TCC 崩 4 次，第 5 次就卡在这）。
+        必须在 NSApplication 跑起来之前设。"""
+        try:
+            from Foundation import NSUserDefaults
+            NSUserDefaults.standardUserDefaults().setBool_forKey_(
+                True, "ApplePersistenceIgnoreState")
+        except Exception:
+            log.exception("failed to disable window restore prompt")
 
     def _disable_app_nap(self):
         """持有 NSProcessInfo 活动断言阻止 App Nap，令牌存为实例属性保活。
